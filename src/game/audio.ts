@@ -11,18 +11,20 @@ type MusicTrack =
   | 'astra_sphinx'
   | 'tutorial';
 
+const audioPath = (p: string) => `${import.meta.env.BASE_URL}${p.replace(/^\//, '')}`;
+
 const TRACK_URLS: Record<Exclude<MusicTrack, 'none'>, string> = {
-  title: '/assets/aistudio/01_-dont-deal-with-the-devil_786a2539.mp3',
-  overworld: '/assets/aistudio/06_-inkwell-isle-one_a68f30f5.mp3',
-  shop: '/assets/aistudio/cuphead_35._Kristofer_Maddigan_-_Porkrinds_Shop_de38d188.mp3',
-  tutorial: '/assets/aistudio/06_-inkwell-isle-one_a68f30f5.mp3',
-  volt_diva: '/assets/aistudio/07_-botanic-panic_6e53565f.mp3',
-  chrono_titan: '/assets/aistudio/07_-botanic-panic_6e53565f.mp3',
-  nitro_kraken: '/assets/aistudio/07_-botanic-panic_6e53565f.mp3',
-  astra_sphinx: '/assets/aistudio/07_-botanic-panic_6e53565f.mp3',
+  title: audioPath('assets/aistudio/01_-dont-deal-with-the-devil_786a2539.mp3'),
+  overworld: audioPath('assets/aistudio/06_-inkwell-isle-one_a68f30f5.mp3'),
+  shop: audioPath('assets/aistudio/cuphead_35._Kristofer_Maddigan_-_Porkrinds_Shop_de38d188.mp3'),
+  tutorial: audioPath('assets/aistudio/06_-inkwell-isle-one_a68f30f5.mp3'),
+  volt_diva: audioPath('assets/aistudio/07_-botanic-panic_6e53565f.mp3'),
+  chrono_titan: audioPath('assets/aistudio/07_-botanic-panic_6e53565f.mp3'),
+  nitro_kraken: audioPath('assets/aistudio/07_-botanic-panic_6e53565f.mp3'),
+  astra_sphinx: audioPath('assets/aistudio/07_-botanic-panic_6e53565f.mp3'),
 };
 
-const KNOCKOUT_URL = '/assets/aistudio/cuphead-a-knockout-sound_47eb20ae.mp3';
+const KNOCKOUT_URL = audioPath('assets/aistudio/cuphead-a-knockout-sound_47eb20ae.mp3');
 
 class ArcadeAudio {
   private ctx: AudioContext | null = null;

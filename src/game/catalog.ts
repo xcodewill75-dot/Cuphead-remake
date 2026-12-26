@@ -7,13 +7,15 @@ import {
   WeaponDef,
 } from './types';
 
+const assetPath = (p: string) => `${import.meta.env.BASE_URL}${p.replace(/^\//, '')}`;
+
 export const ASSETS = {
-  titleBg: '/src/assets/images/hero_title_bg_1798240560748.jpg',
-  shopKeeper: '/src/assets/images/shop_keeper_portrait_1798240562536.jpg',
-  voltPortrait: '/src/assets/images/boss_volt_portrait_1798240560840.jpg',
-  chronoPortrait: '/src/assets/images/boss_chrono_portrait_1798240561297.jpg',
-  krakenPortrait: '/src/assets/images/boss_kraken_portrait_1798240562176.jpg',
-  astraPortrait: '/src/assets/images/boss_astra_portrait_1798240561980.jpg',
+  titleBg: assetPath('src/assets/images/hero_title_bg_1798240560748.jpg'),
+  shopKeeper: assetPath('src/assets/images/shop_keeper_portrait_1798240562536.jpg'),
+  voltPortrait: assetPath('src/assets/images/boss_volt_portrait_1798240560840.jpg'),
+  chronoPortrait: assetPath('src/assets/images/boss_chrono_portrait_1798240561297.jpg'),
+  krakenPortrait: assetPath('src/assets/images/boss_kraken_portrait_1798240562176.jpg'),
+  astraPortrait: assetPath('src/assets/images/boss_astra_portrait_1798240561980.jpg'),
 };
 
 export const DIFFICULTY_META: Record<
