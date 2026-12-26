@@ -41,6 +41,7 @@ const TRACK_URLS: Record<Exclude<MusicTrack, 'none'>, string> = {
 };
 
 const KNOCKOUT_URL = audioPath('assets/aistudio/cuphead-a-knockout-sound_47eb20ae.mp3');
+const PEASHOOTER_URL = audioPath('assets/aistudio/peashooter-cuphead-made-with-Voicemod_4a335b8b.mp3');
 
 class ArcadeAudio {
   private ctx: AudioContext | null = null;
@@ -57,6 +58,13 @@ class ArcadeAudio {
 
   private musicCache = new Map<string, HTMLAudioElement>();
   private knockoutAudio: HTMLAudioElement | null = null;
+  private shootBuffer: AudioBuffer | null = null;
+  private shootLoading = false;
+  private shootSource: AudioBufferSourceNode | null = null;
+  private shootLoopGain: GainNode | null = null;
+  private shootEl: HTMLAudioElement | null = null;
+  private shootLoopActive = false;
+  private shootPitch = 1;
   private currentTrack: MusicTrack = 'none';
   private activeUrl: string | null = null;
   private unlocked = false;
@@ -109,17 +117,132 @@ class ArcadeAudio {
         void this.ctx.resume();
       }
       this.updateGains();
-      // Preload knockout sound so it fires with minimal delay on boss KO
+      // Preload knockout & weapon shot sound so they fire with minimal delay
       this.getKnockoutEl().load();
+      this.preloadShootAudio();
       this.syncMusicState();
     } catch {
       // Ignore audio errors on restricted devices
     }
   }
 
+  private getShootEl(): HTMLAudioElement {
+    if (!this.shootEl) {
+      const el = new Audio(PEASHOOTER_URL);
+      el.loop = true;
+      el.preload = 'auto';
+      el.setAttribute('playsinline', 'true');
+      this.shootEl = el;
+    }
+    return this.shootEl;
+  }
+
+  private preloadShootAudio(): void {
+    this.getShootEl().load();
+    if (!this.ctx || this.shootBuffer || this.shootLoading) return;
+    this.shootLoading = true;
+    void fetch(PEASHOOTER_URL)
+      .then((r) => r.arrayBuffer())
+      .then((buf) => this.ctx!.decodeAudioData(buf))
+      .then((decoded) => {
+        this.shootBuffer = decoded;
+        this.shootLoading = false;
+        if (this.shootLoopActive) {
+          this.startShootBufferSource();
+        }
+      })
+      .catch(() => {
+        this.shootLoading = false;
+      });
+  }
+
+  private startShootBufferSource(): void {
+    if (!this.ctx || !this.sfxGain || !this.shootBuffer) return;
+    if (this.shootSource) return;
+    if (this.shootEl && !this.shootEl.paused) {
+      this.shootEl.pause();
+    }
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.shootBuffer;
+    src.loop = true;
+    src.playbackRate.value = Math.max(0.6, Math.min(1.5, this.shootPitch));
+    const gain = this.ctx.createGain();
+    gain.gain.value = this.settings.sfxEnabled ? 1.15 : 0;
+    src.connect(gain);
+    gain.connect(this.sfxGain);
+    src.start(0);
+    this.shootSource = src;
+    this.shootLoopGain = gain;
+  }
+
+  public setShootingLoop(active: boolean, pitch = 1): void {
+    this.shootPitch = pitch;
+    if (!active || !this.settings.sfxEnabled || this.musicPaused || this.musicDucked) {
+      this.stopShootingLoop();
+      return;
+    }
+    this.shootLoopActive = true;
+    if (!this.unlocked) return;
+
+    if (this.ctx && this.ctx.state === 'running' && this.shootBuffer) {
+      if (this.shootSource) {
+        this.shootSource.playbackRate.value = Math.max(0.6, Math.min(1.5, pitch));
+        if (this.shootLoopGain) {
+          this.shootLoopGain.gain.value = this.settings.sfxEnabled ? 1.15 : 0;
+        }
+      } else {
+        this.startShootBufferSource();
+      }
+      return;
+    }
+
+    // Fallback HTMLAudio loop while AudioBuffer decodes
+    try {
+      const el = this.getShootEl();
+      el.volume = Math.min(1, this.settings.sfxVolume * 0.42);
+      el.playbackRate = Math.max(0.6, Math.min(1.5, pitch));
+      if (el.paused) {
+        void el.play().catch(() => {
+          // Ignore autoplay restriction
+        });
+      }
+    } catch {
+      // Ignore playback error
+    }
+  }
+
+  public stopShootingLoop(): void {
+    this.shootLoopActive = false;
+    if (this.shootSource) {
+      try {
+        this.shootSource.stop();
+        this.shootSource.disconnect();
+      } catch {
+        // Ignore already-stopped source
+      }
+      this.shootSource = null;
+    }
+    if (this.shootLoopGain) {
+      try {
+        this.shootLoopGain.disconnect();
+      } catch {
+        // Ignore
+      }
+      this.shootLoopGain = null;
+    }
+    if (this.shootEl && !this.shootEl.paused) {
+      this.shootEl.pause();
+    }
+  }
+
   private updateGains(): void {
     if (this.sfxGain) {
       this.sfxGain.gain.value = this.settings.sfxEnabled ? this.settings.sfxVolume * 0.35 : 0;
+    }
+    if (!this.settings.sfxEnabled) {
+      this.stopShootingLoop();
+    } else if (this.shootEl) {
+      this.shootEl.volume = Math.min(1, this.settings.sfxVolume * 0.42);
     }
     if (this.activeUrl) {
       const el = this.musicCache.get(this.activeUrl);
@@ -183,6 +306,7 @@ class ArcadeAudio {
   }
 
   public setTrack(track: MusicTrack): void {
+    this.stopShootingLoop();
     if (this.currentTrack === track && !this.musicDucked) {
       this.syncMusicState();
       return;
@@ -221,11 +345,13 @@ class ArcadeAudio {
 
   public setMusicPaused(paused: boolean): void {
     this.musicPaused = paused;
+    if (paused) this.stopShootingLoop();
     this.syncMusicState();
   }
 
   public knockout(): void {
-    // Pause music so "A Knockout!" announcer rings out clearly
+    // Pause music and weapon loop so "A Knockout!" announcer rings out clearly
+    this.stopShootingLoop();
     this.musicDucked = true;
     this.syncMusicState();
 
@@ -303,6 +429,7 @@ class ArcadeAudio {
   }
 
   public victory(): void {
+    this.stopShootingLoop();
     const notes = [523.3, 659.3, 784.0, 1046.5];
     notes.forEach((n, i) => {
       window.setTimeout(() => this.playTone(n, n * 1.02, 0.22, 'triangle', 0.5), i * 110);
@@ -310,6 +437,7 @@ class ArcadeAudio {
   }
 
   public defeat(): void {
+    this.stopShootingLoop();
     const notes = [330, 293.7, 246.9, 174.6];
     notes.forEach((n, i) => {
       window.setTimeout(() => this.playTone(n, n * 0.96, 0.24, 'sawtooth', 0.38), i * 130);

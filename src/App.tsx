@@ -7,6 +7,7 @@ import { TitleScreen } from './components/TitleScreen';
 import { ToastBanner } from './components/ToastBanner';
 import { arcadeAudio } from './game/audio';
 import { ACHIEVEMENTS, getCharm, getWeapon } from './game/catalog';
+import { gamepadReader } from './game/gamepad';
 import {
   createDefaultSave,
   deleteSlotSave,
@@ -50,11 +51,45 @@ export default function App() {
   const [achievementsOpen, setAchievementsOpen] = useState(false);
   const [toast, setToast] = useState<{ key: number; title: string; subtitle: string } | null>(null);
   const [isTouch, setIsTouch] = useState(() => detectTouchDevice());
+  const [gamepadConnected, setGamepadConnected] = useState(() => gamepadReader.isAnyConnected());
+  const [keyboardActive, setKeyboardActive] = useState(false);
 
   useEffect(() => {
     const check = () => setIsTouch(detectTouchDevice());
+    const onGpConnect = () => {
+      setGamepadConnected(true);
+      arcadeAudio.unlock();
+    };
+    const onGpDisconnect = () => {
+      setGamepadConnected(gamepadReader.isAnyConnected());
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      setKeyboardActive(true);
+    };
+    const onTouchStart = () => {
+      if (!gamepadReader.isAnyConnected()) {
+        setKeyboardActive(false);
+      }
+    };
     window.addEventListener('resize', check);
-    return () => window.removeEventListener('resize', check);
+    window.addEventListener('gamepadconnected', onGpConnect);
+    window.addEventListener('gamepaddisconnected', onGpDisconnect);
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('touchstart', onTouchStart, { passive: true });
+    // Also detect already-connected pads that only wake up on button press
+    const pollId = window.setInterval(() => {
+      const nowConn = gamepadReader.isAnyConnected();
+      setGamepadConnected((prev) => (prev === nowConn ? prev : nowConn));
+    }, 1000);
+    return () => {
+      window.removeEventListener('resize', check);
+      window.removeEventListener('gamepadconnected', onGpConnect);
+      window.removeEventListener('gamepaddisconnected', onGpDisconnect);
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('touchstart', onTouchStart);
+      window.clearInterval(pollId);
+    };
   }, []);
 
   // Configure audio engine & persist save automatically to the active slot
@@ -270,12 +305,15 @@ export default function App() {
     [commitSaveWithAchievements]
   );
 
+  // Always hide ALL on-screen touch buttons when a gamepad is connected or a physical keyboard is used
   const showTouch =
-    save.settings.touchMode === 'on'
-      ? true
-      : save.settings.touchMode === 'off'
+    save.settings.touchMode === 'off'
+      ? false
+      : gamepadConnected || keyboardActive
         ? false
-        : isTouch;
+        : save.settings.touchMode === 'on'
+          ? true
+          : isTouch;
 
   const startBoss = (bossId: BossId, difficulty: Difficulty) => {
     arcadeAudio.click();
@@ -374,6 +412,7 @@ export default function App() {
           difficulty={battleStage.difficulty}
           save={save}
           showTouch={showTouch}
+          gamepadConnected={gamepadConnected}
           onFinish={handleBattleFinish}
           onRetry={() => {
             arcadeAudio.click();

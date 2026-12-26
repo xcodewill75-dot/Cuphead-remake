@@ -17,6 +17,7 @@ import {
   X,
 } from 'lucide-react';
 import { BOSSES, DIFFICULTY_META, computeCompletionPercent, getBoss, getWeapon } from '../game/catalog';
+import { gamepadReader } from '../game/gamepad';
 import { MapNode, OverworldEngine } from '../game/mapEngine';
 import { isExpertUnlocked } from '../game/storage';
 import { BossId, CharmId, Difficulty, SaveData, WeaponId } from '../game/types';
@@ -165,6 +166,53 @@ export const OverworldView: React.FC<OverworldViewProps> = ({
     window.addEventListener('keydown', onEnter);
     return () => window.removeEventListener('keydown', onEnter);
   });
+
+  // Gamepad walking & A/B controls on overworld map
+  const nearbyNodeRef = useRef<MapNode | null>(null);
+  nearbyNodeRef.current = nearbyNode;
+  const modalOpenRef = useRef({ boss: Boolean(selectedBossId), equip: equipOpen });
+  modalOpenRef.current = { boss: Boolean(selectedBossId), equip: equipOpen };
+  const openNodeRef = useRef(openNode);
+  openNodeRef.current = openNode;
+  const selectedBossIdRef = useRef<BossId | null>(null);
+  selectedBossIdRef.current = selectedBossId;
+  const difficultyRef = useRef<Difficulty>(difficulty);
+  difficultyRef.current = difficulty;
+
+  useEffect(() => {
+    let raf = 0;
+    let wasMoving = false;
+    const loop = () => {
+      const gp = gamepadReader.poll();
+      if (gp.connected && engineRef.current) {
+        if (modalOpenRef.current.boss || modalOpenRef.current.equip) {
+          engineRef.current.setMoveVector(0, 0);
+          if (gp.backPressed) {
+            setSelectedBossId(null);
+            setEquipOpen(false);
+          } else if (modalOpenRef.current.boss && selectedBossIdRef.current && gp.confirmPressed) {
+            const id = selectedBossIdRef.current;
+            setSelectedBossId(null);
+            onStartBoss(id, difficultyRef.current);
+          }
+        } else {
+          if (Math.abs(gp.moveX) > 0.08 || Math.abs(gp.moveY) > 0.08) {
+            engineRef.current.setMoveVector(gp.moveX, gp.moveY);
+            wasMoving = true;
+          } else if (wasMoving) {
+            engineRef.current.setMoveVector(0, 0);
+            wasMoving = false;
+          }
+          if (gp.confirmPressed && nearbyNodeRef.current) {
+            openNodeRef.current(nearbyNodeRef.current);
+          }
+        }
+      }
+      raf = requestAnimationFrame(loop);
+    };
+    raf = requestAnimationFrame(loop);
+    return () => cancelAnimationFrame(raf);
+  }, []);
 
   const handleCanvasPointer = (e: React.PointerEvent<HTMLCanvasElement>) => {
     if (!engineRef.current || selectedBossId || equipOpen) return;

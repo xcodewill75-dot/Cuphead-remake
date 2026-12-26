@@ -464,6 +464,7 @@ export class BattleEngine {
 
   public setPaused(p: boolean): void {
     this.paused = p;
+    if (p) arcadeAudio.stopShootingLoop();
   }
 
   public start(): void {
@@ -484,6 +485,7 @@ export class BattleEngine {
   }
 
   public destroy(): void {
+    arcadeAudio.stopShootingLoop();
     if (this.rafId !== null) {
       window.cancelAnimationFrame(this.rafId);
       this.rafId = null;
@@ -559,6 +561,7 @@ export class BattleEngine {
 
     // Handle victory knockout pause
     if (this.bossDeadTimer > 0) {
+      arcadeAudio.stopShootingLoop();
       this.bossDeadTimer -= dt;
       this.bossAnim += dt;
       this.elapsed += dt;
@@ -723,13 +726,13 @@ export class BattleEngine {
         this.fireExSpecial();
       }
 
-      // Rapid plane nose cannon
+      // Rapid plane nose cannon with looping peashooter SFX
       const shouldShoot = this.input.shootHeld || this.opts.autoFire;
+      arcadeAudio.setShootingLoop(shouldShoot, 1.08);
       if (shouldShoot && this.fireCd <= 0) {
         this.fireCd = 0.095;
         this.muzzleFlash = 0.05;
         this.shootRecoil = 1;
-        arcadeAudio.shoot(1.12);
         const w = getWeapon(this.activeWeapon);
         const col = this.isChalice ? '#fbbf24' : w.color;
         for (const oy of [-9, 9]) {
@@ -999,7 +1002,19 @@ export class BattleEngine {
         ? this.input.shootHeld || (this.opts.autoFire && this.tutorialStep >= 4)
         : wantShoot;
 
+    const loopPitch =
+      this.activeWeapon === 'spread'
+        ? 1.18
+        : this.activeWeapon === 'chaser'
+          ? 1.1
+          : this.activeWeapon === 'roundabout'
+            ? 0.94
+            : this.activeWeapon === 'lobber'
+              ? 0.82
+              : 1.0;
+
     if (this.activeWeapon === 'charge') {
+      arcadeAudio.stopShootingLoop();
       if (shouldShoot) {
         this.wasCharging = true;
         this.chargeTime = Math.min(1.1, this.chargeTime + dt);
@@ -1010,8 +1025,11 @@ export class BattleEngine {
       } else if (this.wasCharging) {
         this.fireChargeShot(this.chargeTime >= 0.55);
       }
-    } else if (shouldShoot && this.fireCd <= 0) {
-      this.fireWeapon();
+    } else {
+      arcadeAudio.setShootingLoop(shouldShoot, loopPitch);
+      if (shouldShoot && this.fireCd <= 0) {
+        this.fireWeapon();
+      }
     }
 
     // Decay afterimages
@@ -1060,7 +1078,6 @@ export class BattleEngine {
 
     switch (this.activeWeapon) {
       case 'peashooter': {
-        arcadeAudio.shoot(1.0);
         this.playerBullets.push({
           x: sx,
           y: sy,
@@ -1077,7 +1094,6 @@ export class BattleEngine {
         break;
       }
       case 'spread': {
-        arcadeAudio.shoot(1.3);
         const offsets = [-0.42, -0.21, 0, 0.21, 0.42];
         for (const off of offsets) {
           this.playerBullets.push({
@@ -1097,7 +1113,6 @@ export class BattleEngine {
         break;
       }
       case 'chaser': {
-        arcadeAudio.shoot(1.18);
         this.playerBullets.push({
           x: sx,
           y: sy,
@@ -1114,7 +1129,6 @@ export class BattleEngine {
         break;
       }
       case 'roundabout': {
-        arcadeAudio.shoot(0.92);
         this.playerBullets.push({
           x: sx,
           y: sy,
@@ -1132,7 +1146,6 @@ export class BattleEngine {
         break;
       }
       case 'lobber': {
-        arcadeAudio.shoot(0.75);
         this.playerBullets.push({
           x: sx,
           y: sy,
@@ -1598,33 +1611,33 @@ export class BattleEngine {
 
     if (this.opts.stageId === 'veggie_gang') {
       if (p === 1) {
-        // Phase 1: Potato — spits 3 brown dirt clods + 4th PINK parryable dirt clod along ground; gets FASTER every volley!
-        const volleyBoost = Math.min(1.85, 1 + this.potatoVolleys * 0.14);
+        // Phase 1: Potato — spits 3 BIGGER, SLOWER brown dirt clods + 4th PINK parryable dirt clod along ground; gets faster each volley!
+        const volleyBoost = Math.min(1.65, 1 + this.potatoVolleys * 0.12);
         const isPink = this.potatoShotIdx === 3;
         this.veggieSpitAnim = 1;
         this.enemyBullets.push({
           x: this.bx - 76,
-          y: GROUND_Y - 34,
-          vx: -(430 * volleyBoost * speed),
+          y: GROUND_Y - 40,
+          vx: -(285 * volleyBoost * speed),
           vy: 0,
-          radius: isPink ? 25 : 22,
+          radius: isPink ? 36 : 33,
           color: isPink ? '#ff2e97' : '#854d0e',
           parryable: isPink,
           kind: 'dirt',
-          life: 4.5,
-          maxLife: 4.5,
+          life: 5.5,
+          maxLife: 5.5,
           angle: 0,
         });
-        this.spawnBurst(this.bx - 84, GROUND_Y - 34, 6, isPink ? '#ff2e97' : '#a16207');
+        this.spawnBurst(this.bx - 84, GROUND_Y - 40, 8, isPink ? '#ff2e97' : '#a16207');
         arcadeAudio.hitBoss();
 
         this.potatoShotIdx += 1;
         if (this.potatoShotIdx >= 4) {
           this.potatoShotIdx = 0;
           this.potatoVolleys += 1;
-          this.bossAttackTimer = Math.max(0.72, 1.35 / volleyBoost);
+          this.bossAttackTimer = Math.max(0.88, 1.55 / volleyBoost);
         } else {
-          this.bossAttackTimer = Math.max(0.32, 0.72 / volleyBoost);
+          this.bossAttackTimer = Math.max(0.46, 0.90 / volleyBoost);
         }
       } else if (p === 2) {
         // Phase 2: Crying Onion — tears rain from the top of the screen, some PINK parryable!
@@ -3554,6 +3567,7 @@ export class BattleEngine {
       ctx.translate(this.px, this.py);
       if (isSmokeDash) ctx.globalAlpha = 0.34;
       ctx.rotate(this.planeTilt);
+      ctx.scale(1.14, 1.14);
       if (this.dashTimer > 0) {
         // Barrel roll squash effect
         ctx.scale(1.12, 0.72 + Math.abs(Math.sin(this.elapsed * 32)) * 0.45);
@@ -3713,7 +3727,7 @@ export class BattleEngine {
 
       ctx.save();
       ctx.translate(this.px, this.py);
-      ctx.scale(this.facing * this.squashX, this.squashY * (this.ducking ? 0.78 : 1));
+      ctx.scale(this.facing * this.squashX * 1.22, this.squashY * 1.22 * (this.ducking ? 0.78 : 1));
       ctx.rotate(tilt);
 
       // Pink-gold Parry-Dash glow halo!
@@ -4007,7 +4021,7 @@ export class BattleEngine {
     if (isSmokeDash) {
       ctx.globalAlpha = 0.34;
     }
-    ctx.scale(this.facing * this.squashX, this.squashY * (this.ducking ? 0.78 : 1));
+    ctx.scale(this.facing * this.squashX * 1.22, this.squashY * 1.22 * (this.ducking ? 0.78 : 1));
     ctx.rotate(tilt);
 
     ctx.lineJoin = 'round';

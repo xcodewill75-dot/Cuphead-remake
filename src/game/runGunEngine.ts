@@ -338,6 +338,7 @@ export class RunGunEngine {
   }
 
   public destroy(): void {
+    arcadeAudio.stopShootingLoop();
     if (this.rafId !== null) {
       cancelAnimationFrame(this.rafId);
       this.rafId = null;
@@ -355,6 +356,7 @@ export class RunGunEngine {
 
   public setPaused(p: boolean): void {
     this.paused = p;
+    if (p) arcadeAudio.stopShootingLoop();
     this.lastTs = performance.now();
   }
 
@@ -559,6 +561,7 @@ export class RunGunEngine {
     // Firing weapons (note: shooting only breaks Pacifist if a bullet actually HITS an enemy!)
     const wantsShoot = inp.shootHeld || this.opts.autoFire;
     if (this.activeWeapon === 'charge') {
+      arcadeAudio.stopShootingLoop();
       if (wantsShoot) {
         this.chargeTime = Math.min(0.65, this.chargeTime + dt);
       } else if (this.chargeTime > 0.14) {
@@ -577,8 +580,11 @@ export class RunGunEngine {
         this.chargeTime = 0;
         arcadeAudio.shoot();
       }
-    } else if (wantsShoot && this.shootCd <= 0) {
-      this.fireWeapon(inp.moveY < -0.5);
+    } else {
+      arcadeAudio.setShootingLoop(wantsShoot, 1.0);
+      if (wantsShoot && this.shootCd <= 0) {
+        this.fireWeapon(inp.moveY < -0.5);
+      }
     }
 
     // EX shot
@@ -620,8 +626,6 @@ export class RunGunEngine {
     const oy = this.py + (this.ducking ? 12 : aimUp ? -46 : -10);
     const dx = aimUp ? 0 : this.facing;
     const dy = aimUp ? -1 : 0;
-
-    arcadeAudio.shoot();
 
     if (w.id === 'spread') {
       const base = Math.atan2(dy, dx);
@@ -895,6 +899,7 @@ export class RunGunEngine {
   private finalize(won: boolean): void {
     if (this.finished) return;
     this.finished = true;
+    arcadeAudio.stopShootingLoop();
     const isPacifist = won && this.enemiesHit === 0 && this.enemiesKilled === 0;
     let grade: Grade = 'C';
     if (isPacifist) {
@@ -1279,9 +1284,10 @@ export class RunGunEngine {
     if (blink && !smokeGhost) return;
 
     ctx.save();
-    ctx.translate(this.px, this.py + (this.ducking ? 14 : 0));
+    ctx.translate(this.px, this.py + 58 + (this.ducking ? 12 : 0));
     if (smokeGhost) ctx.globalAlpha = 0.42;
-    ctx.scale(this.facing, this.ducking ? 0.72 : 1);
+    ctx.scale(this.facing * 1.22, 1.22 * (this.ducking ? 0.72 : 1));
+    ctx.translate(0, -58);
 
     const bob = this.grounded && Math.abs(this.pvx) > 15 ? Math.sin(this.walkAnim) * 4 : 0;
     ctx.strokeStyle = INK;

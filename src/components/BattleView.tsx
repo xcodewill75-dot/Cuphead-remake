@@ -13,6 +13,7 @@ import {
 import { arcadeAudio } from '../game/audio';
 import { BattleEngine } from '../game/battleEngine';
 import { RunGunEngine } from '../game/runGunEngine';
+import { gamepadReader } from '../game/gamepad';
 import { DIFFICULTY_META, getWeapon } from '../game/catalog';
 import {
   BattleHudSnapshot,
@@ -40,6 +41,7 @@ interface BattleViewProps {
   difficulty: Difficulty;
   save: SaveData;
   showTouch: boolean;
+  gamepadConnected?: boolean;
   onFinish: (result: BattleResult) => BattleResult;
   onRetry: () => void;
   onBackToMap: () => void;
@@ -51,6 +53,7 @@ export const BattleView: React.FC<BattleViewProps> = ({
   difficulty,
   save,
   showTouch,
+  gamepadConnected = false,
   onFinish,
   onRetry,
   onBackToMap,
@@ -103,22 +106,41 @@ export const BattleView: React.FC<BattleViewProps> = ({
     swap: false,
   });
 
+  const gpRef = useRef({
+    x: 0,
+    y: 0,
+    jumpHeld: false,
+    shootHeld: false,
+    duckHeld: false,
+  });
+
   const pushInput = () => {
     const k = kbRef.current;
     const t = touchRef.current;
-    const mx = Math.abs(t.x) > 0.14 ? t.x : (k.right ? 1 : 0) - (k.left ? 1 : 0);
-    const my = Math.abs(t.y) > 0.14 ? t.y : (k.down ? 1 : 0) - (k.up ? 1 : 0);
+    const g = gpRef.current;
+    const mx =
+      Math.abs(g.x) > 0.14
+        ? g.x
+        : Math.abs(t.x) > 0.14
+          ? t.x
+          : (k.right ? 1 : 0) - (k.left ? 1 : 0);
+    const my =
+      Math.abs(g.y) > 0.14
+        ? g.y
+        : Math.abs(t.y) > 0.14
+          ? t.y
+          : (k.down ? 1 : 0) - (k.up ? 1 : 0);
 
     const payload: InputState = {
       moveX: mx,
       moveY: my,
-      jumpHeld: k.jumpHeld || t.jumpHeld,
+      jumpHeld: k.jumpHeld || t.jumpHeld || g.jumpHeld,
       jumpPressed: edgesRef.current.jump,
-      shootHeld: k.shootHeld || t.shootHeld,
+      shootHeld: k.shootHeld || t.shootHeld || g.shootHeld,
       dashPressed: edgesRef.current.dash,
       exPressed: edgesRef.current.ex,
       swapPressed: edgesRef.current.swap,
-      duckHeld: k.down || t.y > 0.62,
+      duckHeld: k.down || t.y > 0.62 || g.duckHeld,
     };
     edgesRef.current = { jump: false, dash: false, ex: false, swap: false };
     engineRef.current?.setInput(payload);
@@ -206,12 +228,51 @@ export const BattleView: React.FC<BattleViewProps> = ({
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('keyup', onKeyUp);
 
+    // Continuous Gamepad polling loop (original Cuphead button layout!)
+    let gpRaf = 0;
+    const pollGp = () => {
+      const gp = gamepadReader.poll();
+      if (gp.connected) {
+        if (gp.pausePressed) {
+          setPaused((prev) => {
+            const next = !prev;
+            engine.setPaused(next);
+            arcadeAudio.setMusicPaused(next);
+            return next;
+          });
+        }
+        gpRef.current.x = gp.moveX;
+        gpRef.current.y = gp.moveY;
+        gpRef.current.jumpHeld = gp.jumpHeld;
+        gpRef.current.shootHeld = gp.shootHeld;
+        gpRef.current.duckHeld = gp.duckHeld;
+        if (gp.jumpPressed) edgesRef.current.jump = true;
+        if (gp.dashPressed) edgesRef.current.dash = true;
+        if (gp.exPressed) edgesRef.current.ex = true;
+        if (gp.swapPressed) edgesRef.current.swap = true;
+        pushInput();
+      } else if (
+        gpRef.current.x !== 0 ||
+        gpRef.current.y !== 0 ||
+        gpRef.current.jumpHeld ||
+        gpRef.current.shootHeld ||
+        gpRef.current.duckHeld
+      ) {
+        gpRef.current = { x: 0, y: 0, jumpHeld: false, shootHeld: false, duckHeld: false };
+        pushInput();
+      }
+      gpRaf = requestAnimationFrame(pollGp);
+    };
+    gpRaf = requestAnimationFrame(pollGp);
+
     return () => {
+      cancelAnimationFrame(gpRaf);
       window.removeEventListener('resize', onResize);
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
       engine.destroy();
       engineRef.current = null;
+      arcadeAudio.stopShootingLoop();
       arcadeAudio.setMusicPaused(false);
     };
     // Intentionally reset only when battle stage/difficulty changes
@@ -413,16 +474,18 @@ export const BattleView: React.FC<BattleViewProps> = ({
         </div>
       )}
 
-      {/* Subtle desktop keybind hint */}
+      {/* Subtle desktop / gamepad keybind hint */}
       {!showTouch && !result && !paused && (
-        <div className="pointer-events-none fixed bottom-3 left-1/2 z-10 hidden -translate-x-1/2 md:block rounded-lg bg-[#0e1117]/65 px-3 py-1 text-[11px] font-medium text-white/90">
-          {stageId === 'sky_baron'
-            ? save.equippedCharm === 'astral_cookie'
-              ? 'WASD/Стрелки полёт · Z огонь · Shift бочка-пари · V/E авиабомба'
-              : 'WASD/Стрелки полёт · Z огонь · Shift уклонение · V/E авиабомба'
-            : save.equippedCharm === 'astral_cookie'
-              ? 'WASD/Стрелки · Z огонь · Space 2× прыжок · Shift рывок-пари · V/E супер · Q смена оружия'
-              : 'WASD/Стрелки · Z огонь · Space/X прыжок и пари · Shift рывок · V/E супер · Q смена оружия'}
+        <div className="pointer-events-none fixed bottom-3 left-1/2 z-10 hidden -translate-x-1/2 md:block rounded-lg bg-[#0e1117]/65 px-3 py-1 text-[11px] font-medium text-white/90 whitespace-nowrap">
+          {gamepadConnected
+            ? 'Стик/D-Pad движение · A прыжок/пари · X/RT огонь · Y/RB рывок · B супер · LB оружие · Start пауза'
+            : stageId === 'sky_baron'
+              ? save.equippedCharm === 'astral_cookie'
+                ? 'WASD/Стрелки полёт · Z огонь · Shift бочка-пари · V/E авиабомба'
+                : 'WASD/Стрелки полёт · Z огонь · Shift уклонение · V/E авиабомба'
+              : save.equippedCharm === 'astral_cookie'
+                ? 'WASD/Стрелки · Z огонь · Space 2× прыжок · Shift рывок-пари · V/E супер · Q смена оружия'
+                : 'WASD/Стрелки · Z огонь · Space/X прыжок и пари · Shift рывок · V/E супер · Q смена оружия'}
         </div>
       )}
 

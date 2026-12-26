@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { ArrowLeft, Trash2 } from 'lucide-react';
 import { computeCompletionPercent } from '../game/catalog';
+import { gamepadReader } from '../game/gamepad';
 import { SAVE_SLOTS, hasSlotData, loadSave } from '../game/storage';
 import { SaveData, SaveSlotId } from '../game/types';
 
@@ -66,6 +67,34 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
+  });
+
+  // Gamepad navigation on title screen (any button enters menu; D-Pad/Stick + A/B navigate)
+  useEffect(() => {
+    let raf = 0;
+    const loop = () => {
+      const gp = gamepadReader.poll();
+      if (gp.connected) {
+        if (stage === 'intro' && gp.anyButtonPressed) {
+          onUnlockAudio();
+          setStage('menu');
+        } else if (stage === 'menu') {
+          if (gp.upPressed) setMenuIndex((i) => (i + 2) % 3);
+          else if (gp.downPressed) setMenuIndex((i) => (i + 1) % 3);
+          else if (gp.confirmPressed) {
+            onUnlockAudio();
+            if (menuIndex === 0) setStage('slots');
+            else if (menuIndex === 1) onOpenSettings();
+            else handleExit();
+          }
+        } else if (stage === 'slots' && gp.backPressed) {
+          setStage('menu');
+        }
+      }
+      raf = requestAnimationFrame(loop);
+    };
+    raf = requestAnimationFrame(loop);
+    return () => cancelAnimationFrame(raf);
   });
 
   const handleExit = () => {
