@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { BattleView } from './components/BattleView';
 import { MugmanJoinCard } from './components/CharacterArt';
 import { AchievementsModal, SettingsModal } from './components/Modals';
+import { MultiplayerModal } from './components/MultiplayerModal';
 import { OverworldView } from './components/OverworldView';
 import { ShopView } from './components/ShopView';
 import { TitleScreen } from './components/TitleScreen';
@@ -9,6 +10,8 @@ import { ToastBanner } from './components/ToastBanner';
 import { arcadeAudio } from './game/audio';
 import { ACHIEVEMENTS, getCharm, getWeapon } from './game/catalog';
 import { gamepadReader } from './game/gamepad';
+import { mpClient } from './game/mpClient';
+import { NetMapPos, NetRole, NetRoomSnapshot } from './game/netTypes';
 import {
   createDefaultSave,
   deleteSlotSave,
@@ -57,6 +60,16 @@ export default function App() {
   const [keyboardActive, setKeyboardActive] = useState(false);
   const [coopActive, setCoopActive] = useState(false);
   const [showMugmanCard, setShowMugmanCard] = useState(false);
+
+  // Online WebSocket multiplayer state
+  const [mpOpen, setMpOpen] = useState(false);
+  const [mpBusy, setMpBusy] = useState(false);
+  const [mpError, setMpError] = useState<string | null>(null);
+  const [mpRoomCode, setMpRoomCode] = useState<string | null>(null);
+  const [mpRole, setMpRole] = useState<NetRole | null>(null);
+  const [mpRoom, setMpRoom] = useState<NetRoomSnapshot | null>(null);
+  const [remoteMapPos, setRemoteMapPos] = useState<NetMapPos | null>(null);
+  const [inviteCode, setInviteCode] = useState('');
 
   useEffect(() => {
     const check = () => setIsTouch(detectTouchDevice());
@@ -194,6 +207,134 @@ export default function App() {
     window.setTimeout(() => setToast(null), 3500);
   }, []);
 
+  // Auto-open invite modal when opening a shared link with ?room=CODE
+  useEffect(() => {
+    try {
+      const code = new URLSearchParams(window.location.search).get('room')?.toUpperCase().trim();
+      if (code && code.length >= 4) {
+        setInviteCode(code.slice(0, 6));
+        setMpOpen(true);
+      }
+    } catch {
+      // ignore invalid URL
+    }
+  }, []);
+
+  // Subscribe to WebSocket multiplayer events
+  useEffect(() => {
+    let joinCardTimer: number | null = null;
+    const unsub = mpClient.subscribe((msg) => {
+      switch (msg.type) {
+        case 'room:created':
+          setMpBusy(false);
+          setMpError(null);
+          setMpRoomCode(msg.code);
+          setMpRole('host');
+          setMpRoom(msg.room);
+          setScreen((prev) => (prev === 'title' ? 'overworld' : prev));
+          showToast(`Комната ${msg.code}`, 'Отправь код или ссылку другу!');
+          break;
+        case 'room:joined':
+          setMpBusy(false);
+          setMpError(null);
+          setMpRoomCode(msg.code);
+          setMpRole('guest');
+          setMpRoom(msg.room);
+          setRemoteMapPos(msg.room.host.mapPos);
+          setSave((prev) => ({ ...prev, currentIsland: msg.room.island }));
+          setScreen((prev) => (prev === 'title' ? 'overworld' : prev));
+          setMpOpen(false);
+          showToast(`В комнате ${msg.code}`, 'Ты играешь за Магмэна (синий)');
+          break;
+        case 'room:rejoined':
+          setMpRoomCode(msg.code);
+          setMpRole(msg.role);
+          setMpRoom(msg.room);
+          setMpError(null);
+          break;
+        case 'room:state':
+          setMpRoom(msg.room);
+          break;
+        case 'peer:joined':
+          setMpRoom(msg.room);
+          if (msg.role === 'guest') {
+            setRemoteMapPos(msg.room.guest?.mapPos ?? null);
+            setShowMugmanCard(true);
+            if (joinCardTimer !== null) window.clearTimeout(joinCardTimer);
+            joinCardTimer = window.setTimeout(() => setShowMugmanCard(false), 2000);
+            showToast('Магмэн подключился!', 'Выберите босса для боя вдвоём.');
+          } else {
+            setRemoteMapPos(msg.room.host.mapPos);
+          }
+          break;
+        case 'peer:left':
+          setMpRoom(msg.room);
+          setRemoteMapPos(null);
+          showToast(
+            msg.role === 'guest' ? 'Магмэн вышел' : 'Хост отключился',
+            'Ждём переподключения…'
+          );
+          break;
+        case 'room:error':
+          setMpBusy(false);
+          setMpError(msg.message);
+          if (msg.message.includes('закрыл') || msg.message.includes('не существует')) {
+            setMpRoomCode(null);
+            setMpRole(null);
+            setMpRoom(null);
+            setRemoteMapPos(null);
+          }
+          break;
+        case 'map:move':
+          setRemoteMapPos(msg.pos);
+          break;
+        case 'map:island':
+          setSave((prev) => ({
+            ...prev,
+            currentIsland: msg.island,
+            playerMapPos: msg.island === 2 ? { x: 0.19, y: 0.57 } : { x: 0.80, y: 0.62 },
+          }));
+          break;
+        case 'battle:start':
+          setBattleStage({ stageId: msg.stageId, difficulty: msg.difficulty });
+          setBattleNonce((n) => n + 1);
+          setMpOpen(false);
+          setScreen('battle');
+          break;
+        case 'battle:retry':
+          setBattleNonce((n) => n + 1);
+          setScreen('battle');
+          break;
+        case 'battle:back':
+          setScreen('overworld');
+          break;
+      }
+    });
+    return () => {
+      unsub();
+      if (joinCardTimer !== null) window.clearTimeout(joinCardTimer);
+    };
+  }, [showToast]);
+
+  // Keep local inventory synced to room when weapons/charms change
+  useEffect(() => {
+    if (!mpRoomCode) return;
+    mpClient.sendInventory({
+      ownedWeapons: save.ownedWeapons,
+      equippedPrimary: save.equippedPrimary,
+      equippedSecondary: save.equippedSecondary,
+      ownedCharms: save.ownedCharms,
+      equippedCharm: save.equippedCharm,
+    });
+  }, [
+    mpRoomCode,
+    save.ownedWeapons,
+    save.equippedPrimary,
+    save.equippedSecondary,
+    save.ownedCharms,
+    save.equippedCharm,
+  ]);
+
   const commitSaveWithAchievements = useCallback(
     (updater: (prev: SaveData) => SaveData) => {
       setSave((prev) => {
@@ -221,11 +362,15 @@ export default function App() {
 
   const handleSailToIsland = useCallback((island: 1 | 2) => {
     arcadeAudio.click();
+    const pos = island === 2 ? { x: 0.19, y: 0.57 } : { x: 0.80, y: 0.62 };
     setSave((prev) => ({
       ...prev,
       currentIsland: island,
-      playerMapPos: island === 2 ? { x: 0.19, y: 0.57 } : { x: 0.80, y: 0.62 },
+      playerMapPos: pos,
     }));
+    if (mpClient.role === 'host') {
+      mpClient.sendIsland(island, pos);
+    }
   }, []);
 
   const handleUpdateSettings = (next: GameSettings) => {
@@ -477,6 +622,9 @@ export default function App() {
     setBattleStage({ stageId: bossId, difficulty });
     setBattleNonce((n) => n + 1);
     setScreen('battle');
+    if (mpClient.role === 'host') {
+      mpClient.sendBattleStart(bossId, difficulty);
+    }
   };
 
   const startTutorial = () => {
@@ -484,6 +632,9 @@ export default function App() {
     setBattleStage({ stageId: 'tutorial', difficulty: 'simple' });
     setBattleNonce((n) => n + 1);
     setScreen('battle');
+    if (mpClient.role === 'host') {
+      mpClient.sendBattleStart('tutorial', 'simple');
+    }
   };
 
   const startRunGun = () => {
@@ -492,6 +643,58 @@ export default function App() {
     setBattleNonce((n) => n + 1);
     setScreen('battle');
   };
+
+  const getLocalInv = (): PlayerInventory => ({
+    ownedWeapons: save.ownedWeapons,
+    equippedPrimary: save.equippedPrimary,
+    equippedSecondary: save.equippedSecondary,
+    ownedCharms: save.ownedCharms,
+    equippedCharm: save.equippedCharm,
+  });
+
+  const handleCreateRoom = async () => {
+    arcadeAudio.click();
+    setMpBusy(true);
+    setMpError(null);
+    const ok = await mpClient.createRoom(
+      'Капхед',
+      getLocalInv(),
+      save.currentIsland,
+      save.playerMapPos
+    );
+    if (!ok) {
+      setMpBusy(false);
+      setMpError('Не удалось подключиться к серверу комнат. Проверь соединение.');
+    }
+  };
+
+  const handleJoinRoom = async (code: string) => {
+    arcadeAudio.click();
+    setMpBusy(true);
+    setMpError(null);
+    const ok = await mpClient.joinRoom(code, 'Магмэн', getLocalInv(), save.playerMapPos);
+    if (!ok) {
+      setMpBusy(false);
+      setMpError('Сервер комнат недоступен. Попробуй чуть позже.');
+    }
+  };
+
+  const handleLeaveRoom = () => {
+    arcadeAudio.click();
+    mpClient.leaveRoom();
+    setMpRoomCode(null);
+    setMpRole(null);
+    setMpRoom(null);
+    setRemoteMapPos(null);
+    setMpError(null);
+  };
+
+  const mpPeerConnected = Boolean(
+    mpRoomCode && (mpRole === 'host' ? mpRoom?.guest?.connected : mpRoom?.host?.connected)
+  );
+  const effectiveCoop = coopActive || mpPeerConnected;
+  const battleNetRole: 'local' | 'host' | 'guest' =
+    mpRoomCode && mpRole && battleStage.stageId !== 'run_gun' ? mpRole : 'local';
 
   return (
     <main className="relative h-[100dvh] w-full overflow-hidden">
@@ -516,6 +719,12 @@ export default function App() {
             arcadeAudio.click();
             setSettingsOpen(true);
           }}
+          onOpenMultiplayer={() => {
+            arcadeAudio.unlock();
+            arcadeAudio.click();
+            setMpError(null);
+            setMpOpen(true);
+          }}
           onUnlockAudio={() => arcadeAudio.unlock()}
         />
       )}
@@ -524,7 +733,19 @@ export default function App() {
         <OverworldView
           save={save}
           showTouch={showTouch}
-          coopActive={coopActive}
+          coopActive={effectiveCoop}
+          mpRoomCode={mpRoomCode}
+          mpRole={mpRole}
+          mpPeerConnected={mpPeerConnected}
+          remoteMapPos={remoteMapPos}
+          onOpenMultiplayer={() => {
+            arcadeAudio.click();
+            setMpError(null);
+            setMpOpen(true);
+          }}
+          onLiveMapPos={(pos) => {
+            if (mpRoomCode) mpClient.sendMapMove(pos);
+          }}
           onSaveMapPos={handleSaveMapPos}
           onOpenShop={() => {
             arcadeAudio.click();
@@ -556,7 +777,7 @@ export default function App() {
       {screen === 'shop' && (
         <ShopView
           save={save}
-          coopActive={coopActive}
+          coopActive={effectiveCoop}
           onBack={() => {
             arcadeAudio.click();
             setScreen('overworld');
@@ -576,15 +797,20 @@ export default function App() {
           save={save}
           showTouch={showTouch}
           gamepadConnected={gamepadConnected}
-          coopActive={coopActive}
+          coopActive={effectiveCoop}
+          netRole={battleNetRole}
+          mpRoomCode={mpRoomCode}
+          p2InventoryOverride={mpRole === 'host' ? (mpRoom?.guest?.inventory ?? null) : null}
           onFinish={handleBattleFinish}
           onRetry={() => {
             arcadeAudio.click();
             setBattleNonce((n) => n + 1);
+            if (mpClient.role === 'host') mpClient.sendBattleRetry();
           }}
           onBackToMap={() => {
             arcadeAudio.click();
             setScreen('overworld');
+            if (mpClient.role === 'host') mpClient.sendBattleBack();
           }}
           onOpenSettings={() => {
             arcadeAudio.click();
@@ -619,6 +845,21 @@ export default function App() {
 
       {achievementsOpen && (
         <AchievementsModal save={save} onClose={() => setAchievementsOpen(false)} />
+      )}
+
+      {mpOpen && (
+        <MultiplayerModal
+          roomCode={mpRoomCode}
+          role={mpRole}
+          room={mpRoom}
+          busy={mpBusy}
+          error={mpError}
+          initialCode={inviteCode}
+          onCreateRoom={handleCreateRoom}
+          onJoinRoom={handleJoinRoom}
+          onLeaveRoom={handleLeaveRoom}
+          onClose={() => setMpOpen(false)}
+        />
       )}
 
       {showMugmanCard && <MugmanJoinCard />}

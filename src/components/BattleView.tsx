@@ -14,6 +14,7 @@ import { arcadeAudio } from '../game/audio';
 import { BattleEngine } from '../game/battleEngine';
 import { RunGunEngine } from '../game/runGunEngine';
 import { gamepadReader } from '../game/gamepad';
+import { mpClient } from '../game/mpClient';
 import { DIFFICULTY_META, getWeapon } from '../game/catalog';
 import {
   BattleHudSnapshot,
@@ -21,6 +22,7 @@ import {
   Difficulty,
   Grade,
   InputState,
+  PlayerInventory,
   SaveData,
   StageId,
 } from '../game/types';
@@ -44,6 +46,9 @@ interface BattleViewProps {
   showTouch: boolean;
   gamepadConnected?: boolean;
   coopActive?: boolean;
+  netRole?: 'local' | 'host' | 'guest';
+  mpRoomCode?: string | null;
+  p2InventoryOverride?: PlayerInventory | null;
   onFinish: (result: BattleResult) => BattleResult;
   onRetry: () => void;
   onBackToMap: () => void;
@@ -57,6 +62,9 @@ export const BattleView: React.FC<BattleViewProps> = ({
   showTouch,
   gamepadConnected = false,
   coopActive = false,
+  netRole = 'local',
+  mpRoomCode = null,
+  p2InventoryOverride = null,
   onFinish,
   onRetry,
   onBackToMap,
@@ -111,8 +119,13 @@ export const BattleView: React.FC<BattleViewProps> = ({
 
   const coopActiveRef = useRef(coopActive);
   coopActiveRef.current = coopActive;
+  const netRoleRef = useRef(netRole);
+  netRoleRef.current = netRole;
   const saveRef = useRef(save);
   saveRef.current = save;
+  const p2OverrideRef = useRef(p2InventoryOverride);
+  p2OverrideRef.current = p2InventoryOverride;
+  const guestSendTsRef = useRef(0);
 
   const gpRef = useRef({
     x: 0,
@@ -125,10 +138,12 @@ export const BattleView: React.FC<BattleViewProps> = ({
   const pushInput = () => {
     const k = kbRef.current;
     const t = touchRef.current;
-    // When co-op is active, Gamepad belongs to Mugman (P2), Keyboard belongs to Cuphead (P1)
-    const g = coopActiveRef.current
-      ? { x: 0, y: 0, jumpHeld: false, shootHeld: false, duckHeld: false }
-      : gpRef.current;
+    // In local co-op, Gamepad belongs to Mugman (P2) and Keyboard belongs to Cuphead (P1).
+    // In online mode, each player uses their own Keyboard + Touch + Gamepad!
+    const useLocalGpForP1 = netRoleRef.current !== 'local' || !coopActiveRef.current;
+    const g = useLocalGpForP1
+      ? gpRef.current
+      : { x: 0, y: 0, jumpHeld: false, shootHeld: false, duckHeld: false };
     const mx =
       Math.abs(g.x) > 0.14
         ? g.x
@@ -153,7 +168,19 @@ export const BattleView: React.FC<BattleViewProps> = ({
       swapPressed: edgesRef.current.swap,
       duckHeld: k.down || t.y > 0.62 || g.duckHeld,
     };
+    const hasEdge =
+      payload.jumpPressed || payload.dashPressed || payload.exPressed || payload.swapPressed;
     edgesRef.current = { jump: false, dash: false, ex: false, swap: false };
+
+    if (netRoleRef.current === 'guest') {
+      const now = performance.now();
+      if (hasEdge || now - guestSendTsRef.current >= 28) {
+        guestSendTsRef.current = now;
+        mpClient.sendBattleInput(payload);
+      }
+      return;
+    }
+
     engineRef.current?.setInput(payload);
   };
 
@@ -183,11 +210,44 @@ export const BattleView: React.FC<BattleViewProps> = ({
         ? new RunGunEngine(canvas, engineOpts)
         : new BattleEngine(canvas, {
             ...engineOpts,
-            coopActive: coopActiveRef.current,
-            p2Inventory: saveRef.current.p2,
+            coopActive: netRoleRef.current !== 'local' || coopActiveRef.current,
+            p2Inventory: p2OverrideRef.current ?? saveRef.current.p2,
+            netRole: netRoleRef.current,
+            onNetSnapshot:
+              netRoleRef.current === 'host'
+                ? (snap) => mpClient.sendBattleState(snap)
+                : undefined,
+            onNetFinish:
+              netRoleRef.current === 'host'
+                ? (res) => mpClient.sendBattleFinish(res)
+                : undefined,
           });
     engineRef.current = engine;
     engine.start();
+
+    // Online WebSocket sync subscription inside BattleView
+    const unsubNet =
+      netRoleRef.current !== 'local'
+        ? mpClient.subscribe((msg) => {
+            if (netRoleRef.current === 'host' && msg.type === 'battle:input') {
+              if (engine instanceof BattleEngine) {
+                engine.setInput2(msg.input);
+              }
+            } else if (netRoleRef.current === 'guest' && msg.type === 'battle:state') {
+              if (engine instanceof BattleEngine) {
+                engine.applyNetSnapshot(msg.state);
+              }
+            } else if (netRoleRef.current === 'guest' && msg.type === 'battle:finish') {
+              if (engine instanceof BattleEngine) {
+                engine.applyNetFinish(msg.result);
+              }
+            } else if (msg.type === 'battle:pause') {
+              setPaused(msg.paused);
+              engine.setPaused(msg.paused);
+              arcadeAudio.setMusicPaused(msg.paused);
+            }
+          })
+        : () => {};
 
     const onResize = () => engine.resize();
     window.addEventListener('resize', onResize);
@@ -277,8 +337,8 @@ export const BattleView: React.FC<BattleViewProps> = ({
             onBackToMap();
             return;
           }
-        } else if (coopActiveRef.current) {
-          // Co-op mode: route Gamepad strictly to Mugman (P2) and keep Cuphead (P1) on Keyboard
+        } else if (netRoleRef.current === 'local' && coopActiveRef.current) {
+          // Local Co-op mode: route Gamepad strictly to Mugman (P2) and keep Cuphead (P1) on Keyboard
           if (
             gpRef.current.x !== 0 ||
             gpRef.current.y !== 0 ||
@@ -338,6 +398,7 @@ export const BattleView: React.FC<BattleViewProps> = ({
     return () => {
       cancelAnimationFrame(gpRaf);
       window.clearInterval(syncOverlay);
+      unsubNet();
       window.removeEventListener('resize', onResize);
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
@@ -417,6 +478,9 @@ export const BattleView: React.FC<BattleViewProps> = ({
       const next = !prev;
       engineRef.current?.setPaused(next);
       arcadeAudio.setMusicPaused(next);
+      if (netRoleRef.current !== 'local') {
+        mpClient.sendBattlePause(next);
+      }
       return next;
     });
   };
@@ -622,7 +686,9 @@ export const BattleView: React.FC<BattleViewProps> = ({
       {/* Subtle desktop / gamepad keybind hint */}
       {!showTouch && !result && !paused && (
         <div className="pointer-events-none fixed bottom-3 left-1/2 z-10 hidden -translate-x-1/2 md:block rounded-lg bg-[#0e1117]/65 px-3 py-1 text-[11px] font-medium text-white/90 whitespace-nowrap">
-          {hud.coopActive
+          {netRole !== 'local' && mpRoomCode
+            ? `Онлайн (${mpRoomCode}) · Ты: ${netRole === 'host' ? 'Капхед (красный)' : 'Магмэн (синий)'} · Парируй розовую душу брата!`
+            : hud.coopActive
             ? 'Клавиатура: Капхед (красный) · Геймпад: Магмэн (синий) · Парируй розовую душу брата!'
             : gamepadConnected
               ? 'Стик/D-Pad движение · A прыжок/пари · X/RT огонь · Y/RB рывок · B супер · LB оружие · Start пауза'

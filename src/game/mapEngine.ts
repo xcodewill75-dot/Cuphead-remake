@@ -42,6 +42,9 @@ export class OverworldEngine {
   private activeNodeId: MapNode['id'] | null = null;
   private onNodeChange: (node: MapNode | null) => void;
   private onPosSave: (pos: { x: number; y: number }) => void;
+  private onLivePos?: (pos: { x: number; y: number; facing: number; island: 1 | 2 }) => void;
+  private remotePlayer: { x: number; y: number; facing: number; island: 1 | 2; role: 'host' | 'guest' } | null = null;
+  private livePosTimer = 0;
   private posDirty = false;
   private posSaveTimer = 0;
 
@@ -49,7 +52,8 @@ export class OverworldEngine {
     canvas: HTMLCanvasElement,
     save: SaveData,
     onNodeChange: (node: MapNode | null) => void,
-    onPosSave: (pos: { x: number; y: number }) => void
+    onPosSave: (pos: { x: number; y: number }) => void,
+    onLivePos?: (pos: { x: number; y: number; facing: number; island: 1 | 2 }) => void
   ) {
     this.canvas = canvas;
     const ctx = canvas.getContext('2d');
@@ -61,6 +65,7 @@ export class OverworldEngine {
     this.py = save.playerMapPos.y * WORLD_H;
     this.onNodeChange = onNodeChange;
     this.onPosSave = onPosSave;
+    this.onLivePos = onLivePos;
 
     // Preload boss portraits for crisp map medallions
     for (const b of BOSSES) {
@@ -92,6 +97,12 @@ export class OverworldEngine {
     if (Math.abs(mx) > 0.1 || Math.abs(my) > 0.1) {
       this.targetPos = null;
     }
+  }
+
+  public setRemotePlayer(
+    remote: { x: number; y: number; facing: number; island: 1 | 2; role: 'host' | 'guest' } | null
+  ): void {
+    this.remotePlayer = remote;
   }
 
   private getCameraTransform(viewW: number, viewH: number): { scale: number; ox: number; oy: number } {
@@ -315,6 +326,19 @@ export class OverworldEngine {
       this.posDirty = false;
       this.posSaveTimer = 0;
       this.onPosSave({ x: this.px / WORLD_W, y: this.py / WORLD_H });
+    }
+
+    if (this.onLivePos) {
+      this.livePosTimer += dt;
+      if (this.livePosTimer >= 0.08) {
+        this.livePosTimer = 0;
+        this.onLivePos({
+          x: this.px / WORLD_W,
+          y: this.py / WORLD_H,
+          facing: this.facing,
+          island: this.save.currentIsland,
+        });
+      }
     }
 
     // Proximity check
@@ -706,6 +730,9 @@ export class OverworldEngine {
     }
 
     // Draw player hero on map
+    if (this.remotePlayer && this.remotePlayer.island === this.save.currentIsland) {
+      this.drawRemoteMapPlayer(ctx, this.remotePlayer);
+    }
     this.drawMapPlayer(ctx);
 
     ctx.restore();
@@ -1120,6 +1147,162 @@ export class OverworldEngine {
     ctx.beginPath();
     ctx.ellipse(-2, -29, 4.2, 2.4, 0.3, 0, Math.PI * 2);
     ctx.fill();
+
+    ctx.restore();
+  }
+
+  private drawRemoteMapPlayer(
+    ctx: CanvasRenderingContext2D,
+    remote: { x: number; y: number; facing: number; role: 'host' | 'guest' }
+  ): void {
+    const isMugman = remote.role === 'guest';
+    const rx = remote.x * WORLD_W;
+    const ry = remote.y * WORLD_H;
+    const bob = Math.sin(this.anim * 5 + 1.1) * 2.5;
+    ctx.save();
+    ctx.translate(rx, ry + bob);
+
+    // Shadow
+    ctx.fillStyle = 'rgba(14,17,23,0.32)';
+    ctx.beginPath();
+    ctx.ellipse(0, 0, 17, 6.5, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Name tag above friend
+    const label = isMugman ? 'Магмэн' : 'Капхед';
+    ctx.font = 'bold 12px "Inter", sans-serif';
+    ctx.textAlign = 'center';
+    const tw = ctx.measureText(label).width + 12;
+    ctx.fillStyle = isMugman ? '#2563eb' : '#dc2626';
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.roundRect(-tw / 2, -88, tw, 18, 6);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#ffffff';
+    ctx.fillText(label, 0, -75);
+
+    ctx.scale(remote.facing >= 0 ? 1 : -1, 1);
+
+    // Legs & chunky shoes
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 7;
+    ctx.beginPath();
+    ctx.moveTo(-5, -14);
+    ctx.lineTo(-7, -4);
+    ctx.moveTo(6, -14);
+    ctx.lineTo(7, -4);
+    ctx.stroke();
+    ctx.lineWidth = 3.5;
+    ctx.strokeStyle = '#f1f5f9';
+    ctx.stroke();
+
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = INK;
+    ctx.fillStyle = isMugman ? '#38bdf8' : '#92400e';
+    ctx.beginPath();
+    ctx.roundRect(-14, -8, 16, 10, [6, 7, 3, 3]);
+    ctx.fill();
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.roundRect(1, -8, 17, 10, [6, 7, 3, 3]);
+    ctx.fill();
+    ctx.stroke();
+
+    // Shorts & black torso
+    ctx.fillStyle = isMugman ? '#2563eb' : '#dc2626';
+    ctx.beginPath();
+    ctx.roundRect(-11, -18, 22, 11, [4, 4, 6, 6]);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#0e1117';
+    ctx.beginPath();
+    ctx.roundRect(-10, -29, 20, 14, 6);
+    ctx.fill();
+    ctx.stroke();
+
+    // Gloves
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.arc(-13, -20, 6, 0, Math.PI * 2);
+    ctx.arc(13, -20, 6, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // Handle & straw
+    ctx.lineWidth = 8.5;
+    ctx.strokeStyle = INK;
+    ctx.beginPath();
+    ctx.arc(-17, -42, 8, Math.PI * 0.52, Math.PI * 1.48);
+    ctx.stroke();
+    ctx.lineWidth = 4;
+    ctx.strokeStyle = '#e2e8f0';
+    ctx.stroke();
+
+    ctx.lineWidth = 9.5;
+    ctx.strokeStyle = INK;
+    ctx.beginPath();
+    ctx.moveTo(isMugman ? 4 : -4, -55);
+    ctx.lineTo(isMugman ? 10 : -10, -68);
+    ctx.stroke();
+    ctx.lineWidth = 5.5;
+    ctx.strokeStyle = '#ffffff';
+    ctx.stroke();
+    ctx.strokeStyle = isMugman ? '#2563eb' : '#dc2626';
+    ctx.setLineDash([4.5, 4.5]);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    // Ceramic head
+    ctx.lineWidth = 3.5;
+    ctx.strokeStyle = INK;
+    ctx.fillStyle = '#f8fafc';
+    ctx.beginPath();
+    ctx.moveTo(-18, -56);
+    ctx.quadraticCurveTo(-19, -28, 0, -26);
+    ctx.quadraticCurveTo(19, -28, 19, -56);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = isMugman ? '#e0f2fe' : '#f1f5f9';
+    ctx.beginPath();
+    ctx.ellipse(0, -56, 18.5, 5.5, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // Eyes
+    ctx.fillStyle = '#ffffff';
+    ctx.lineWidth = 2.2;
+    ctx.beginPath();
+    ctx.ellipse(3, -44, 7.6, 9, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.ellipse(13, -44, 5.6, 8.6, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = INK;
+    ctx.beginPath();
+    ctx.ellipse(6.5, -44, 2.8, 5.5, 0, 0, Math.PI * 2);
+    ctx.ellipse(15, -44, 2.1, 4.9, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Nose (big sky-blue nose for Mugman!)
+    if (isMugman) {
+      ctx.fillStyle = '#38bdf8';
+      ctx.beginPath();
+      ctx.ellipse(14, -35, 6.5, 4.8, -0.1, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    } else {
+      ctx.fillStyle = '#dc2626';
+      ctx.beginPath();
+      ctx.ellipse(13, -34, 3.6, 2.5, -0.2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    }
 
     ctx.restore();
   }

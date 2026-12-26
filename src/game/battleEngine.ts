@@ -1,6 +1,7 @@
 import { arcadeAudio } from './audio';
 import { ASSETS, BOSSES, DIFFICULTY_META, getBoss, getWeapon } from './catalog';
 import { drawMugmanCharacter, drawMugmanPlane, drawPlayerGhost } from './coopRender';
+import { NetBattleSnapshot, NetBullet, NetPlayerPose } from './netTypes';
 import {
   BattleHudSnapshot,
   BattleResult,
@@ -142,6 +143,9 @@ interface BattleOptions {
   autoFire: boolean;
   coopActive?: boolean;
   p2Inventory?: PlayerInventory;
+  netRole?: 'local' | 'host' | 'guest';
+  onNetSnapshot?: (snap: NetBattleSnapshot) => void;
+  onNetFinish?: (result: BattleResult) => void;
   onHudUpdate: (snapshot: BattleHudSnapshot) => void;
   onFinish: (result: BattleResult) => void;
 }
@@ -155,6 +159,8 @@ export class BattleEngine {
   private paused = false;
   private finished = false;
   private hudTimer = 0;
+  private netSyncTimer = 0;
+  private netSeq = 0;
   private elapsed = 0;
   private hitstop = 0;
   private shakeMag = 0;
@@ -656,8 +662,340 @@ export class BattleEngine {
     return e;
   }
 
+  public applyNetSnapshot(snap: NetBattleSnapshot): void {
+    if (this.opts.netRole !== 'guest') return;
+    if (snap.seq <= this.netSeq) return;
+    this.netSeq = snap.seq;
+
+    this.elapsed = snap.elapsed;
+    this.bossAnim = snap.bossAnim;
+    this.bx = snap.bx;
+    this.by = snap.by;
+    this.bossHp = snap.bossHp;
+    this.bossMaxHp = snap.bossMaxHp;
+    this.bossPhase = snap.bossPhase;
+    this.totalPhases = snap.totalPhases;
+    this.bossHitFlash = snap.bossHitFlash;
+    this.bossShootAnim = snap.bossShootAnim;
+    this.bossShootFlashX = snap.bossShootFlashX;
+    this.bossShootFlashY = snap.bossShootFlashY;
+    this.bossDeadTimer = snap.bossDeadTimer;
+    this.parries = snap.parries;
+    this.damageTaken = snap.damageTaken;
+    this.exUsed = snap.exUsed;
+    this.statusBanner = snap.statusBanner;
+    this.phaseTransTimer = snap.phaseTransTimer;
+    this.phaseTransColor = snap.phaseTransColor;
+    this.phaseTransOriginX = snap.phaseTransOriginX;
+    this.phaseTransOriginY = snap.phaseTransOriginY;
+    this.phaseTransFlash = snap.phaseTransFlash;
+    this.shakeMag = snap.shakeMag;
+    this.tutorialStep = snap.tutorialStep;
+    this.veggieSpitAnim = snap.veggieSpitAnim;
+    this.veggieTransitionGrace = snap.veggieTransitionGrace;
+    this.onionCrying = snap.onionCrying;
+    this.carrotMode = snap.carrotMode;
+    this.carrotEyeGlow = snap.carrotEyeGlow;
+    this.carrotEyeWaiting = snap.carrotEyeWaiting;
+    this.dragonTongueActive = snap.dragonTongueActive;
+    this.dragonFlyBgTimer = snap.dragonFlyBgTimer;
+
+    // P1 (Cuphead)
+    const p1 = snap.p1;
+    this.px = p1.x;
+    this.py = p1.y;
+    this.pvx = p1.vx;
+    this.pvy = p1.vy;
+    this.facing = p1.facing;
+    this.aimX = p1.aimX;
+    this.aimY = p1.aimY;
+    this.onGround = p1.onGround;
+    this.ducking = p1.ducking;
+    this.planeTilt = p1.planeTilt;
+    this.invulnTimer = p1.invulnTimer;
+    this.hp = p1.hp;
+    this.maxHp = p1.maxHp;
+    this.exCharge = p1.exCharge;
+    this.activeWeapon = p1.activeWeapon;
+    this.isChalice = p1.isChalice;
+    this.muzzleFlash = p1.muzzleFlash;
+    this.runCycle = p1.runCycle;
+    this.squashX = p1.squashX;
+    this.squashY = p1.squashY;
+    this.parryFlash = p1.parryFlash;
+    this.hurtRecoil = p1.hurtRecoil;
+    this.shootRecoil = p1.shootRecoil;
+    this.dashTimer = p1.dashTimer;
+    this.chargeTime = p1.chargeTime;
+    this.blinkTimer = p1.blinkTimer;
+    this.p1Ghost.active = p1.ghostActive;
+    this.p1Ghost.gone = p1.ghostGone;
+    this.p1Ghost.x = p1.ghostX;
+    this.p1Ghost.y = p1.ghostY;
+
+    // P2 (Mugman)
+    this.coopActive = true;
+    const p2 = snap.p2;
+    this.p2.x = p2.x;
+    this.p2.y = p2.y;
+    this.p2.vx = p2.vx;
+    this.p2.vy = p2.vy;
+    this.p2.facing = p2.facing;
+    this.p2.aimX = p2.aimX;
+    this.p2.aimY = p2.aimY;
+    this.p2.onGround = p2.onGround;
+    this.p2.ducking = p2.ducking;
+    this.p2.planeTilt = p2.planeTilt;
+    this.p2.invulnTimer = p2.invulnTimer;
+    this.p2.hp = p2.hp;
+    this.p2.maxHp = p2.maxHp;
+    this.p2.exCharge = p2.exCharge;
+    this.p2.activeWeapon = p2.activeWeapon;
+    this.p2.secondaryWeapon = p2.secondaryWeapon;
+    this.p2.isChalice = p2.isChalice;
+    this.p2.muzzleFlash = p2.muzzleFlash;
+    this.p2.runCycle = p2.runCycle;
+    this.p2.squashX = p2.squashX;
+    this.p2.squashY = p2.squashY;
+    this.p2.parryFlash = p2.parryFlash;
+    this.p2.hurtRecoil = p2.hurtRecoil;
+    this.p2.shootRecoil = p2.shootRecoil;
+    this.p2.dashTimer = p2.dashTimer;
+    this.p2.chargeTime = p2.chargeTime;
+    this.p2.blinkTimer = p2.blinkTimer;
+    this.p2Ghost.active = p2.ghostActive;
+    this.p2Ghost.gone = p2.ghostGone;
+    this.p2Ghost.x = p2.ghostX;
+    this.p2Ghost.y = p2.ghostY;
+
+    this.playerBullets = snap.playerBullets.map((b) => ({
+      x: b.x,
+      y: b.y,
+      vx: b.vx,
+      vy: b.vy,
+      radius: b.radius,
+      damage: 0,
+      color: b.color,
+      accent: b.accent ?? '#ffffff',
+      weapon: b.weapon ?? 'peashooter',
+      life: b.life,
+      maxLife: b.maxLife,
+      isEx: b.isEx,
+      owner: b.owner,
+    }));
+
+    this.enemyBullets = snap.enemyBullets.map((b) => ({
+      x: b.x,
+      y: b.y,
+      vx: b.vx,
+      vy: b.vy,
+      radius: b.radius,
+      color: b.color,
+      parryable: Boolean(b.parryable),
+      kind: (b.kind ?? 'orb') as EnemyBullet['kind'],
+      life: b.life,
+      maxLife: b.maxLife,
+      angle: b.angle,
+      w: b.w,
+      h: b.h,
+      warnTimer: b.warnTimer,
+      parried: b.parried,
+      isTarget: b.isTarget,
+      ox: b.ox,
+      oy: b.oy,
+      tx: b.tx,
+      ty: b.ty,
+      hp: b.hp,
+    }));
+
+    if (snap.platforms.length === this.platforms.length) {
+      for (let i = 0; i < snap.platforms.length; i++) {
+        this.platforms[i].x = snap.platforms[i].x;
+        this.platforms[i].y = snap.platforms[i].y;
+        this.platforms[i].w = snap.platforms[i].w;
+      }
+    } else if (snap.platforms.length > 0) {
+      this.platforms = snap.platforms.map((p) => ({ x: p.x, y: p.y, w: p.w }));
+    }
+
+    this.updateScarf();
+    this.emitHud();
+  }
+
+  public applyNetFinish(result: BattleResult): void {
+    if (this.finished) return;
+    this.finished = true;
+    arcadeAudio.stopShootingLoop();
+    if (!result.won) arcadeAudio.defeat();
+    this.opts.onFinish(result);
+  }
+
+  private exportNetSnapshot(): NetBattleSnapshot {
+    this.netSeq += 1;
+    const round = (n: number) => Math.round(n * 10) / 10;
+    const p1: NetPlayerPose = {
+      x: round(this.px),
+      y: round(this.py),
+      vx: round(this.pvx),
+      vy: round(this.pvy),
+      facing: this.facing,
+      aimX: this.aimX,
+      aimY: this.aimY,
+      onGround: this.onGround,
+      ducking: this.ducking,
+      planeTilt: Math.round(this.planeTilt * 100) / 100,
+      invulnTimer: Math.round(this.invulnTimer * 100) / 100,
+      hp: this.hp,
+      maxHp: this.maxHp,
+      exCharge: Math.round(this.exCharge),
+      activeWeapon: this.activeWeapon,
+      secondaryWeapon: this.opts.secondaryWeapon,
+      isChalice: this.isChalice,
+      muzzleFlash: Math.round(this.muzzleFlash * 100) / 100,
+      runCycle: Math.round(this.runCycle * 10) / 10,
+      squashX: Math.round(this.squashX * 100) / 100,
+      squashY: Math.round(this.squashY * 100) / 100,
+      parryFlash: Math.round(this.parryFlash * 100) / 100,
+      hurtRecoil: Math.round(this.hurtRecoil * 100) / 100,
+      shootRecoil: Math.round(this.shootRecoil * 100) / 100,
+      dashTimer: Math.round(this.dashTimer * 100) / 100,
+      chargeTime: Math.round(this.chargeTime * 100) / 100,
+      blinkTimer: Math.round(this.blinkTimer * 100) / 100,
+      ghostActive: this.p1Ghost.active,
+      ghostGone: this.p1Ghost.gone,
+      ghostX: round(this.p1Ghost.x),
+      ghostY: round(this.p1Ghost.y),
+    };
+    const p2: NetPlayerPose = {
+      x: round(this.p2.x),
+      y: round(this.p2.y),
+      vx: round(this.p2.vx),
+      vy: round(this.p2.vy),
+      facing: this.p2.facing,
+      aimX: this.p2.aimX,
+      aimY: this.p2.aimY,
+      onGround: this.p2.onGround,
+      ducking: this.p2.ducking,
+      planeTilt: Math.round(this.p2.planeTilt * 100) / 100,
+      invulnTimer: Math.round(this.p2.invulnTimer * 100) / 100,
+      hp: this.p2.hp,
+      maxHp: this.p2.maxHp,
+      exCharge: Math.round(this.p2.exCharge),
+      activeWeapon: this.p2.activeWeapon,
+      secondaryWeapon: this.p2.secondaryWeapon,
+      isChalice: this.p2.isChalice,
+      muzzleFlash: Math.round(this.p2.muzzleFlash * 100) / 100,
+      runCycle: Math.round(this.p2.runCycle * 10) / 10,
+      squashX: Math.round(this.p2.squashX * 100) / 100,
+      squashY: Math.round(this.p2.squashY * 100) / 100,
+      parryFlash: Math.round(this.p2.parryFlash * 100) / 100,
+      hurtRecoil: Math.round(this.p2.hurtRecoil * 100) / 100,
+      shootRecoil: Math.round(this.p2.shootRecoil * 100) / 100,
+      dashTimer: Math.round(this.p2.dashTimer * 100) / 100,
+      chargeTime: Math.round(this.p2.chargeTime * 100) / 100,
+      blinkTimer: Math.round(this.p2.blinkTimer * 100) / 100,
+      ghostActive: this.p2Ghost.active,
+      ghostGone: this.p2Ghost.gone,
+      ghostX: round(this.p2Ghost.x),
+      ghostY: round(this.p2Ghost.y),
+    };
+    const playerBullets: NetBullet[] = this.playerBullets.slice(0, 60).map((b) => ({
+      x: round(b.x),
+      y: round(b.y),
+      vx: round(b.vx),
+      vy: round(b.vy),
+      radius: b.radius,
+      color: b.color,
+      accent: b.accent,
+      weapon: b.weapon,
+      isEx: b.isEx,
+      owner: b.owner,
+      life: Math.round(b.life * 10) / 10,
+      maxLife: Math.round(b.maxLife * 10) / 10,
+    }));
+    const enemyBullets: NetBullet[] = this.enemyBullets.slice(0, 75).map((b) => ({
+      x: round(b.x),
+      y: round(b.y),
+      vx: round(b.vx),
+      vy: round(b.vy),
+      radius: b.radius,
+      color: b.color,
+      parryable: b.parryable,
+      kind: b.kind,
+      angle: b.angle !== undefined ? Math.round(b.angle * 100) / 100 : undefined,
+      w: b.w,
+      h: b.h,
+      warnTimer: b.warnTimer !== undefined ? Math.round(b.warnTimer * 100) / 100 : undefined,
+      parried: b.parried,
+      isTarget: b.isTarget,
+      life: Math.round(b.life * 10) / 10,
+      maxLife: Math.round(b.maxLife * 10) / 10,
+      ox: b.ox !== undefined ? round(b.ox) : undefined,
+      oy: b.oy !== undefined ? round(b.oy) : undefined,
+      tx: b.tx !== undefined ? round(b.tx) : undefined,
+      ty: b.ty !== undefined ? round(b.ty) : undefined,
+      hp: b.hp,
+    }));
+    return {
+      seq: this.netSeq,
+      elapsed: Math.round(this.elapsed * 100) / 100,
+      bossAnim: Math.round(this.bossAnim * 100) / 100,
+      bx: round(this.bx),
+      by: round(this.by),
+      bossHp: Math.round(this.bossHp),
+      bossMaxHp: Math.round(this.bossMaxHp),
+      bossPhase: this.bossPhase,
+      totalPhases: this.totalPhases,
+      bossHitFlash: Math.round(this.bossHitFlash * 100) / 100,
+      bossShootAnim: Math.round(this.bossShootAnim * 100) / 100,
+      bossShootFlashX: round(this.bossShootFlashX),
+      bossShootFlashY: round(this.bossShootFlashY),
+      bossDeadTimer: Math.round(this.bossDeadTimer * 100) / 100,
+      parries: this.parries,
+      damageTaken: this.damageTaken,
+      exUsed: this.exUsed,
+      statusBanner: this.statusBanner,
+      phaseTransTimer: Math.round(this.phaseTransTimer * 100) / 100,
+      phaseTransColor: this.phaseTransColor,
+      phaseTransOriginX: round(this.phaseTransOriginX),
+      phaseTransOriginY: round(this.phaseTransOriginY),
+      phaseTransFlash: Math.round(this.phaseTransFlash * 100) / 100,
+      shakeMag: Math.round(this.shakeMag * 10) / 10,
+      tutorialStep: this.tutorialStep,
+      veggieSpitAnim: Math.round(this.veggieSpitAnim * 100) / 100,
+      veggieTransitionGrace: Math.round(this.veggieTransitionGrace * 100) / 100,
+      onionCrying: this.onionCrying,
+      carrotMode: this.carrotMode,
+      carrotEyeGlow: Math.round(this.carrotEyeGlow * 100) / 100,
+      carrotEyeWaiting: this.carrotEyeWaiting,
+      dragonTongueActive: this.dragonTongueActive,
+      dragonFlyBgTimer: Math.round(this.dragonFlyBgTimer * 100) / 100,
+      p1,
+      p2,
+      playerBullets,
+      enemyBullets,
+      platforms: this.platforms.map((pl) => ({ x: round(pl.x), y: round(pl.y), w: round(pl.w) })),
+    };
+  }
+
   private update(dt: number): void {
     if (this.finished) return;
+
+    // Guest client mode: render live authoritative state from Host, only animate ambient clouds/particles
+    if (this.opts.netRole === 'guest') {
+      for (const c of this.bgClouds) {
+        c.x -= c.spd * dt;
+        if (c.x < -160) c.x = ARENA_W + 140;
+      }
+      this.updateParticles(dt);
+      this.updateScarf();
+      this.hudTimer += dt;
+      if (this.hudTimer >= 0.08) {
+        this.hudTimer = 0;
+        this.emitHud();
+      }
+      return;
+    }
 
     if (this.statusBannerTimer > 0) {
       this.statusBannerTimer -= dt;
@@ -689,6 +1027,13 @@ export class BattleEngine {
         );
       }
       this.updateParticles(dt);
+      if (this.opts.netRole === 'host' && this.opts.onNetSnapshot) {
+        this.netSyncTimer += dt;
+        if (this.netSyncTimer >= 0.05) {
+          this.netSyncTimer = 0;
+          this.opts.onNetSnapshot(this.exportNetSnapshot());
+        }
+      }
       if (this.bossDeadTimer <= 0) {
         this.finishBattle(true);
       }
@@ -785,6 +1130,15 @@ export class BattleEngine {
     if (this.hudTimer >= 0.05) {
       this.hudTimer = 0;
       this.emitHud();
+    }
+
+    // Host authoritative state broadcast (~25Hz)
+    if (this.opts.netRole === 'host' && this.opts.onNetSnapshot) {
+      this.netSyncTimer += dt;
+      if (this.netSyncTimer >= 0.04) {
+        this.netSyncTimer = 0;
+        this.opts.onNetSnapshot(this.exportNetSnapshot());
+      }
     }
   }
 
@@ -3685,7 +4039,7 @@ export class BattleEngine {
           : 0;
 
     this.emitHud();
-    this.opts.onFinish({
+    const result: BattleResult = {
       stageId: this.opts.stageId,
       difficulty: this.opts.difficulty,
       won,
@@ -3699,7 +4053,11 @@ export class BattleEngine {
       coinsEarned,
       firstTimeClear: false,
       expertJustUnlocked: false,
-    });
+    };
+    if (this.opts.netRole === 'host' && this.opts.onNetFinish) {
+      this.opts.onNetFinish(result);
+    }
+    this.opts.onFinish(result);
   }
 
   private emitHud(): void {

@@ -9,6 +9,7 @@ interface TitleScreenProps {
   onSelectSlot: (slot: SaveSlotId, data: SaveData) => void;
   onDeleteSlot: (slot: SaveSlotId) => void;
   onOpenSettings: () => void;
+  onOpenMultiplayer?: () => void;
   onUnlockAudio: () => void;
 }
 
@@ -18,6 +19,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
   onSelectSlot,
   onDeleteSlot,
   onOpenSettings,
+  onOpenMultiplayer,
   onUnlockAudio,
 }) => {
   const [stage, setStage] = useState<MenuStage>('intro');
@@ -597,6 +599,16 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
             >
               Играть
             </button>
+
+            {onOpenMultiplayer && (
+              <button
+                type="button"
+                onClick={onOpenMultiplayer}
+                className="w-full rounded-lg py-2 text-center font-display text-lg sm:text-xl font-extrabold tracking-wide text-sky-300 transition hover:scale-105 hover:text-sky-200"
+              >
+                Онлайн (2 игрока)
+              </button>
+            )}
 
             <button
               type="button"

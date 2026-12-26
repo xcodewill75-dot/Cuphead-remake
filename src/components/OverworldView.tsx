@@ -14,11 +14,13 @@ import {
   ShoppingBag,
   Sparkles,
   Target,
+  Users,
   X,
 } from 'lucide-react';
 import { BOSSES, DIFFICULTY_META, computeCompletionPercent, getBoss, getWeapon } from '../game/catalog';
 import { gamepadReader } from '../game/gamepad';
 import { MapNode, OverworldEngine } from '../game/mapEngine';
+import { NetMapPos, NetRole } from '../game/netTypes';
 import { isExpertUnlocked } from '../game/storage';
 import { BossId, CharmId, Difficulty, SaveData, WeaponId } from '../game/types';
 import { EquipModal } from './Modals';
@@ -28,6 +30,12 @@ interface OverworldViewProps {
   save: SaveData;
   showTouch: boolean;
   coopActive?: boolean;
+  mpRoomCode?: string | null;
+  mpRole?: NetRole | null;
+  mpPeerConnected?: boolean;
+  remoteMapPos?: NetMapPos | null;
+  onOpenMultiplayer?: () => void;
+  onLiveMapPos?: (pos: NetMapPos) => void;
   onSaveMapPos: (pos: { x: number; y: number }) => void;
   onOpenShop: () => void;
   onEquipWeapon: (id: WeaponId, slot: 'primary' | 'secondary') => void;
@@ -47,6 +55,12 @@ export const OverworldView: React.FC<OverworldViewProps> = ({
   save,
   showTouch,
   coopActive = false,
+  mpRoomCode = null,
+  mpRole = null,
+  mpPeerConnected = false,
+  remoteMapPos = null,
+  onOpenMultiplayer,
+  onLiveMapPos,
   onSaveMapPos,
   onOpenShop,
   onEquipWeapon,
@@ -65,6 +79,8 @@ export const OverworldView: React.FC<OverworldViewProps> = ({
   const engineRef = useRef<OverworldEngine | null>(null);
   const saveRef = useRef(save);
   saveRef.current = save;
+  const onLiveMapPosRef = useRef(onLiveMapPos);
+  onLiveMapPosRef.current = onLiveMapPos;
 
   const [nearbyNode, setNearbyNode] = useState<MapNode | null>(null);
   const [selectedBossId, setSelectedBossId] = useState<BossId | null>(null);
@@ -80,7 +96,8 @@ export const OverworldView: React.FC<OverworldViewProps> = ({
       canvas,
       saveRef.current,
       (node) => setNearbyNode(node),
-      onSaveMapPos
+      onSaveMapPos,
+      (pos) => onLiveMapPosRef.current?.(pos)
     );
     engineRef.current = engine;
     engine.start();
@@ -131,6 +148,18 @@ export const OverworldView: React.FC<OverworldViewProps> = ({
   useEffect(() => {
     engineRef.current?.updateSave(save);
   }, [save]);
+
+  useEffect(() => {
+    if (!engineRef.current) return;
+    if (mpRoomCode && mpPeerConnected && remoteMapPos && mpRole) {
+      engineRef.current.setRemotePlayer({
+        ...remoteMapPos,
+        role: mpRole === 'host' ? 'guest' : 'host',
+      });
+    } else {
+      engineRef.current.setRemotePlayer(null);
+    }
+  }, [mpRoomCode, mpPeerConnected, remoteMapPos, mpRole]);
 
   const openNode = (node: MapNode) => {
     if (node.kind === 'tutorial') {
@@ -295,6 +324,32 @@ export const OverworldView: React.FC<OverworldViewProps> = ({
         </div>
 
         <div className="pointer-events-auto flex items-center gap-1.5 sm:gap-2">
+          {onOpenMultiplayer && (
+            <button
+              type="button"
+              onClick={onOpenMultiplayer}
+              aria-label="Онлайн-мультиплеер"
+              className={`ink-btn flex h-11 items-center gap-1.5 rounded-xl px-2.5 sm:px-3 text-xs sm:text-sm font-extrabold whitespace-nowrap ${
+                mpRoomCode
+                  ? mpPeerConnected
+                    ? 'bg-emerald-400 text-[#0e1117]'
+                    : 'bg-sky-400 text-[#0e1117]'
+                  : 'bg-indigo-500 text-white'
+              }`}
+            >
+              <Users className="h-4 w-4 shrink-0" />
+              <span className="hidden md:inline font-mono-num">
+                {mpRoomCode ? mpRoomCode : 'Онлайн'}
+              </span>
+              {mpRoomCode && (
+                <span
+                  className={`h-2.5 w-2.5 rounded-full border border-[#0e1117] ${
+                    mpPeerConnected ? 'bg-white' : 'bg-amber-300 animate-pulse'
+                  }`}
+                />
+              )}
+            </button>
+          )}
           <button
             type="button"
             onClick={() => setEquipOpen(true)}
@@ -517,18 +572,24 @@ export const OverworldView: React.FC<OverworldViewProps> = ({
                 {!expertOpen && ' · Пройди Regular, чтобы открыть Expert.'}
               </p>
 
-              <button
-                type="button"
-                onClick={() => {
-                  const id = selectedBoss.id;
-                  setSelectedBossId(null);
-                  onStartBoss(id, difficulty);
-                }}
-                className="ink-btn flex min-h-[54px] w-full items-center justify-center gap-2 rounded-2xl bg-[#ff4d4f] px-6 py-3 text-base font-extrabold text-white"
-              >
-                <Sparkles className="h-5 w-5" />
-                <span>Начать бой · {DIFFICULTY_META[difficulty].label}</span>
-              </button>
+              {mpRole === 'guest' && mpRoomCode ? (
+                <div className="rounded-2xl border-[2.5px] border-[#0e1117] bg-sky-100 px-4 py-3 text-center text-xs sm:text-sm font-extrabold text-blue-900">
+                  Босс выбирается хостом (Капхед). Ждём старта…
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const id = selectedBoss.id;
+                    setSelectedBossId(null);
+                    onStartBoss(id, difficulty);
+                  }}
+                  className="ink-btn flex min-h-[54px] w-full items-center justify-center gap-2 rounded-2xl bg-[#ff4d4f] px-6 py-3 text-base font-extrabold text-white"
+                >
+                  <Sparkles className="h-5 w-5" />
+                  <span>Начать бой · {DIFFICULTY_META[difficulty].label}</span>
+                </button>
+              )}
             </div>
           </div>
         </div>
