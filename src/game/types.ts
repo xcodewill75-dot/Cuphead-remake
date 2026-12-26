@@ -2,7 +2,16 @@ export type Screen = 'title' | 'overworld' | 'shop' | 'battle';
 
 export type Difficulty = 'simple' | 'regular' | 'expert';
 
-export type BossId = 'volt_diva' | 'chrono_titan' | 'nitro_kraken' | 'astra_sphinx';
+export type BossId =
+  | 'volt_diva'
+  | 'chrono_titan'
+  | 'nitro_kraken'
+  | 'astra_sphinx'
+  | 'neon_clown'
+  | 'magma_golem'
+  | 'vortex_bird'
+  | 'cyber_queen'
+  | 'metal_dragon';
 
 export type StageId = 'tutorial' | BossId;
 
@@ -50,6 +59,8 @@ export interface CharmDef {
 
 export interface BossDef {
   id: BossId;
+  island: 1 | 2;
+  isFinal?: boolean;
   name: string;
   arenaName: string;
   subtitle: string;
@@ -81,7 +92,9 @@ export interface AchievementDef {
     | 'parries'
     | 'no_damage'
     | 'weapons'
-    | 'shop_spend';
+    | 'shop_spend'
+    | 'island2_unlock'
+    | 'metal_dragon';
 }
 
 export interface BossRecord {
@@ -124,6 +137,7 @@ export interface SaveData {
   achievements: string[];
   stats: SaveStats;
   settings: GameSettings;
+  currentIsland: 1 | 2;
   playerMapPos: { x: number; y: number };
   updatedAt: number;
 }

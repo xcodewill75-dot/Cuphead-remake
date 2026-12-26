@@ -1,18 +1,21 @@
-import { BOSSES, MAP_NODES } from './catalog';
+import { BOSSES, ISLAND1_BOSS_IDS, MAP_NODES, MAP_SHIPS, isIsland2Unlocked } from './catalog';
 import { BossId, GraphicsQuality, SaveData } from './types';
 
 export interface MapNode {
-  id: 'tutorial' | 'shop' | BossId;
+  id: 'tutorial' | 'shop' | 'ship' | BossId;
   x: number; // normalized 0..1
   y: number;
   label: string;
   sublabel: string;
-  kind: 'tutorial' | 'shop' | 'boss';
+  kind: 'tutorial' | 'shop' | 'boss' | 'ship';
   color: string;
   cleared?: boolean;
   regularCleared?: boolean;
   expertCleared?: boolean;
   portrait?: string;
+  targetIsland?: 1 | 2;
+  locked?: boolean;
+  isFinal?: boolean;
 }
 
 const WORLD_W = 1280;
@@ -68,8 +71,16 @@ export class OverworldEngine {
   }
 
   public updateSave(save: SaveData): void {
+    const islandChanged = save.currentIsland !== this.save.currentIsland;
     this.save = save;
     this.graphics = save.settings.graphics;
+    if (islandChanged) {
+      this.px = save.playerMapPos.x * WORLD_W;
+      this.py = save.playerMapPos.y * WORLD_H;
+      this.targetPos = null;
+      this.activeNodeId = null;
+      this.onNodeChange(null);
+    }
     this.resize();
   }
 
@@ -140,29 +151,34 @@ export class OverworldEngine {
   }
 
   public getNodes(): MapNode[] {
-    const nodes: MapNode[] = [
-      {
-        id: 'tutorial',
-        x: MAP_NODES.tutorial.x,
-        y: MAP_NODES.tutorial.y,
-        label: 'Обучение',
-        sublabel: this.save.stats.tutorialCompleted ? 'Пройдено · +5 монет' : 'База и парирование',
-        kind: 'tutorial',
-        color: '#22c55e',
-        cleared: this.save.stats.tutorialCompleted,
-      },
-      {
-        id: 'shop',
-        x: MAP_NODES.shop.x,
-        y: MAP_NODES.shop.y,
-        label: 'Лавка Кролика',
-        sublabel: 'Оружие и талисманы',
-        kind: 'shop',
-        color: '#f97316',
-      },
-    ];
+    const island = this.save.currentIsland;
+    const nodes: MapNode[] = [];
 
-    for (const b of BOSSES) {
+    if (island === 1) {
+      nodes.push(
+        {
+          id: 'tutorial',
+          x: MAP_NODES.tutorial.x,
+          y: MAP_NODES.tutorial.y,
+          label: 'Обучение',
+          sublabel: this.save.stats.tutorialCompleted ? 'Пройдено · +5 монет' : 'База и парирование',
+          kind: 'tutorial',
+          color: '#22c55e',
+          cleared: this.save.stats.tutorialCompleted,
+        },
+        {
+          id: 'shop',
+          x: MAP_NODES.shop.x,
+          y: MAP_NODES.shop.y,
+          label: 'Лавка Кролика',
+          sublabel: 'Оружие и талисманы',
+          kind: 'shop',
+          color: '#f97316',
+        }
+      );
+    }
+
+    for (const b of BOSSES.filter((boss) => boss.island === island)) {
       const rec = this.save.bosses[b.id];
       nodes.push({
         id: b.id,
@@ -176,6 +192,37 @@ export class OverworldEngine {
         regularCleared: rec.regular,
         expertCleared: rec.expert,
         portrait: b.portrait,
+        isFinal: b.isFinal,
+      });
+    }
+
+    if (island === 1) {
+      const unlocked = isIsland2Unlocked(this.save);
+      const count = ISLAND1_BOSS_IDS.filter(
+        (id) => this.save.bosses[id]?.regular || this.save.bosses[id]?.expert
+      ).length;
+      nodes.push({
+        id: 'ship',
+        x: MAP_SHIPS.toIsland2.x,
+        y: MAP_SHIPS.toIsland2.y,
+        label: unlocked ? 'Корабль → Остров 2' : `Корабль (${count}/4)`,
+        sublabel: unlocked ? 'Отплыть на 2 остров' : 'Пройди 4 боссов на Regular',
+        kind: 'ship',
+        color: unlocked ? '#facc15' : '#64748b',
+        targetIsland: 2,
+        locked: !unlocked,
+      });
+    } else {
+      nodes.push({
+        id: 'ship',
+        x: MAP_SHIPS.toIsland1.x,
+        y: MAP_SHIPS.toIsland1.y,
+        label: 'Корабль → Остров 1',
+        sublabel: 'Вернуться на 1 остров',
+        kind: 'ship',
+        color: '#38bdf8',
+        targetIsland: 1,
+        locked: false,
       });
     }
 
@@ -275,18 +322,24 @@ export class OverworldEngine {
     const ctx = this.ctx;
     const cw = this.canvas.width;
     const ch = this.canvas.height;
+    const isIsland2 = this.save.currentIsland === 2;
 
-    // Bright turquoise sunlit ocean background
+    // Distinct Ocean Palette for Island 1 vs Island 2
     const seaGrad = ctx.createLinearGradient(0, 0, 0, ch);
-    seaGrad.addColorStop(0, '#0ea5e9');
-    seaGrad.addColorStop(1, '#22d3ee');
+    if (isIsland2) {
+      seaGrad.addColorStop(0, '#1e1b4b');
+      seaGrad.addColorStop(1, '#0c4a6e');
+    } else {
+      seaGrad.addColorStop(0, '#0ea5e9');
+      seaGrad.addColorStop(1, '#22d3ee');
+    }
     ctx.fillStyle = seaGrad;
     ctx.fillRect(0, 0, cw, ch);
 
     const { scale, ox, oy } = this.getCameraTransform(cw, ch);
 
     // Animated ocean ripples across the full screen (edge-to-edge on phone & PC)
-    ctx.strokeStyle = 'rgba(255,255,255,0.26)';
+    ctx.strokeStyle = isIsland2 ? 'rgba(56, 189, 248, 0.24)' : 'rgba(255,255,255,0.26)';
     ctx.lineWidth = Math.max(2.5, 3.8 * scale);
     ctx.lineCap = 'round';
     const rippleCount = 14;
@@ -303,14 +356,14 @@ export class OverworldEngine {
     ctx.translate(ox, oy);
     ctx.scale(scale, scale);
 
-    // Island base shadow & sandy beach
-    ctx.fillStyle = 'rgba(14, 17, 23, 0.2)';
+    // Island base shadow & shoreline
+    ctx.fillStyle = 'rgba(14, 17, 23, 0.26)';
     ctx.beginPath();
     ctx.ellipse(WORLD_W * 0.5, WORLD_H * 0.53, 550, 278, 0, 0, Math.PI * 2);
     ctx.fill();
 
-    // Sand border
-    ctx.fillStyle = '#fde68a';
+    // Shore border
+    ctx.fillStyle = isIsland2 ? '#475569' : '#fde68a';
     ctx.strokeStyle = INK;
     ctx.lineWidth = 6;
     ctx.beginPath();
@@ -318,43 +371,97 @@ export class OverworldEngine {
     ctx.fill();
     ctx.stroke();
 
-    // Main lush 2026 mint-emerald island terrace
-    ctx.fillStyle = '#4ade80';
+    // Main island terrace
+    ctx.fillStyle = isIsland2 ? '#334155' : '#4ade80';
     ctx.beginPath();
     ctx.ellipse(WORLD_W * 0.49, WORLD_H * 0.49, 495, 232, 0, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
 
-    // Decorative district patches
-    ctx.fillStyle = '#38bdf8';
-    ctx.beginPath();
-    ctx.ellipse(0.57 * WORLD_W, 0.68 * WORLD_H, 108, 52, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = '#fed7aa';
-    ctx.beginPath();
-    ctx.ellipse(0.62 * WORLD_W, 0.28 * WORLD_H, 118, 48, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = '#e0e7ff';
-    ctx.beginPath();
-    ctx.ellipse(0.81 * WORLD_W, 0.48 * WORLD_H, 108, 62, 0, 0, Math.PI * 2);
-    ctx.fill();
+    if (isIsland2) {
+      // Dramatic Island 2 biome patches: Carnival / Magma / Sky / Citadel
+      ctx.fillStyle = '#581c87';
+      ctx.beginPath();
+      ctx.ellipse(0.29 * WORLD_W, 0.37 * WORLD_H, 108, 66, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#7c2d12';
+      ctx.beginPath();
+      ctx.ellipse(0.46 * WORLD_W, 0.28 * WORLD_H, 106, 50, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#0369a1';
+      ctx.beginPath();
+      ctx.ellipse(0.48 * WORLD_W, 0.67 * WORLD_H, 118, 52, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#312e81';
+      ctx.beginPath();
+      ctx.ellipse(0.67 * WORLD_W, 0.36 * WORLD_H, 102, 62, 0, 0, Math.PI * 2);
+      ctx.fill();
 
-    // Golden boardwalk roads connecting nodes
+      // Iconic Riveted Metallic Tower silhouette rising behind the Final Boss!
+      ctx.save();
+      ctx.translate(0.83 * WORLD_W, 0.5 * WORLD_H);
+      ctx.fillStyle = '#1e293b';
+      ctx.strokeStyle = INK;
+      ctx.lineWidth = 5;
+      ctx.beginPath();
+      ctx.roundRect(-72, -165, 144, 210, [26, 26, 12, 12]);
+      ctx.fill();
+      ctx.stroke();
+      // Tower battlements & glowing red beacon
+      ctx.fillStyle = '#475569';
+      for (const bx of [-68, -22, 24]) {
+        ctx.fillRect(bx, -188, 36, 32);
+        ctx.strokeRect(bx, -188, 36, 32);
+      }
+      ctx.fillStyle = '#ef4444';
+      ctx.beginPath();
+      ctx.arc(0, -140, 10 + Math.sin(this.anim * 6) * 2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    } else {
+      // Island 1 lush district patches
+      ctx.fillStyle = '#38bdf8';
+      ctx.beginPath();
+      ctx.ellipse(0.57 * WORLD_W, 0.68 * WORLD_H, 108, 52, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#fed7aa';
+      ctx.beginPath();
+      ctx.ellipse(0.62 * WORLD_W, 0.28 * WORLD_H, 118, 48, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#e0e7ff';
+      ctx.beginPath();
+      ctx.ellipse(0.81 * WORLD_W, 0.48 * WORLD_H, 108, 62, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Connecting roads
     const nodes = this.getNodes();
-    const pairs: Array<[number, number]> = [
-      [0, 1], // tutorial - shop
-      [0, 2], // tutorial - volt
-      [1, 2], // shop - volt
-      [2, 3], // volt - chrono
-      [2, 4], // volt - kraken
-      [3, 5], // chrono - astra
-      [4, 5], // kraken - astra
-    ];
-    ctx.strokeStyle = '#ffffff';
+    const pairs: Array<[number, number]> = isIsland2
+      ? [
+          [5, 0], // return ship - clown
+          [0, 1], // clown - magma
+          [0, 2], // clown - bird
+          [1, 3], // magma - queen
+          [2, 3], // bird - queen
+          [2, 4], // bird - metal dragon
+          [3, 4], // queen - metal dragon
+        ]
+      : [
+          [0, 1], // tutorial - shop
+          [0, 2], // tutorial - volt
+          [1, 2], // shop - volt
+          [2, 3], // volt - chrono
+          [2, 4], // volt - kraken
+          [3, 5], // chrono - astra
+          [4, 5], // kraken - astra
+          [5, 6], // astra - ship
+        ];
+    ctx.strokeStyle = isIsland2 ? '#94a3b8' : '#ffffff';
     ctx.lineWidth = 22;
     ctx.lineCap = 'round';
     ctx.setLineDash([20, 18]);
     for (const [a, b] of pairs) {
+      if (!nodes[a] || !nodes[b]) continue;
       ctx.beginPath();
       ctx.moveTo(nodes[a].x * WORLD_W, nodes[a].y * WORLD_H);
       ctx.lineTo(nodes[b].x * WORLD_W, nodes[b].y * WORLD_H);
@@ -362,26 +469,46 @@ export class OverworldEngine {
     }
     ctx.setLineDash([]);
 
-    // Stylized palm/pine props around island
-    const trees = [
-      [160, 260],
-      [410, 560],
-      [690, 490],
-      [920, 220],
-      [1080, 610],
-    ];
-    for (const [tx, ty] of trees) {
-      ctx.fillStyle = '#16a34a';
-      ctx.strokeStyle = INK;
-      ctx.lineWidth = 3.5;
-      ctx.beginPath();
-      ctx.arc(tx, ty - 14, 20, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
-      ctx.fillStyle = '#86efac';
-      ctx.beginPath();
-      ctx.arc(tx - 6, ty - 20, 8, 0, Math.PI * 2);
-      ctx.fill();
+    // Stylized props around island
+    if (!isIsland2) {
+      const trees = [
+        [160, 260],
+        [410, 560],
+        [690, 490],
+        [920, 220],
+      ];
+      for (const [tx, ty] of trees) {
+        ctx.fillStyle = '#16a34a';
+        ctx.strokeStyle = INK;
+        ctx.lineWidth = 3.5;
+        ctx.beginPath();
+        ctx.arc(tx, ty - 14, 20, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = '#86efac';
+        ctx.beginPath();
+        ctx.arc(tx - 6, ty - 20, 8, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    } else {
+      // Glowing iron lampposts / steel spikes
+      const pylons = [
+        [330, 560],
+        [690, 520],
+        [760, 220],
+      ];
+      for (const [px, py] of pylons) {
+        ctx.fillStyle = '#64748b';
+        ctx.strokeStyle = INK;
+        ctx.lineWidth = 3.5;
+        ctx.fillRect(px - 6, py - 24, 12, 26);
+        ctx.strokeRect(px - 6, py - 24, 12, 26);
+        ctx.fillStyle = '#facc15';
+        ctx.beginPath();
+        ctx.arc(px, py - 28, 7, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      }
     }
 
     // Draw nodes
@@ -391,12 +518,17 @@ export class OverworldEngine {
       const isNear = this.activeNodeId === n.id;
       const bob = isNear ? Math.sin(this.anim * 7) * 5 : Math.sin(this.anim * 2.5 + nx) * 2;
 
+      if (n.kind === 'ship') {
+        this.drawShipNode(ctx, nx, ny, n, isNear);
+        continue;
+      }
+
       // Ground ring
-      ctx.fillStyle = isNear ? '#facc15' : 'rgba(255,255,255,0.65)';
+      ctx.fillStyle = isNear ? '#facc15' : n.isFinal ? 'rgba(239, 68, 68, 0.55)' : 'rgba(255,255,255,0.65)';
       ctx.strokeStyle = INK;
       ctx.lineWidth = isNear ? 4.5 : 3;
       ctx.beginPath();
-      ctx.ellipse(nx, ny + 32, isNear ? 58 : 48, 18, 0, 0, Math.PI * 2);
+      ctx.ellipse(nx, ny + 32, isNear ? 60 : n.isFinal ? 56 : 48, 18, 0, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
 
@@ -404,11 +536,12 @@ export class OverworldEngine {
       ctx.save();
       ctx.translate(nx, ny - 6 + bob);
 
+      const baseR = n.isFinal ? 46 : 38;
       ctx.fillStyle = n.color;
       ctx.strokeStyle = INK;
-      ctx.lineWidth = 5;
+      ctx.lineWidth = n.isFinal ? 6 : 5;
       ctx.beginPath();
-      ctx.arc(0, 0, isNear ? 44 : 38, 0, Math.PI * 2);
+      ctx.arc(0, 0, isNear ? baseR + 6 : baseR, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
 
@@ -416,9 +549,10 @@ export class OverworldEngine {
       if (img && img.complete && img.naturalWidth > 0) {
         ctx.save();
         ctx.beginPath();
-        ctx.arc(0, 0, isNear ? 38 : 32, 0, Math.PI * 2);
+        ctx.arc(0, 0, isNear ? baseR : baseR - 6, 0, Math.PI * 2);
         ctx.clip();
-        ctx.drawImage(img, -39, -39, 78, 78);
+        const sz = baseR * 2.05;
+        ctx.drawImage(img, -sz / 2, -sz / 2, sz, sz);
         ctx.restore();
       } else {
         // Icon glyph for tutorial / shop
@@ -429,33 +563,49 @@ export class OverworldEngine {
         ctx.fillText(n.kind === 'shop' ? '₽' : '★', 0, 2);
       }
 
+      // Final boss crown icon
+      if (n.isFinal && !n.expertCleared && !n.regularCleared) {
+        ctx.fillStyle = '#facc15';
+        ctx.strokeStyle = INK;
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.moveTo(-18, -baseR + 2);
+        ctx.lineTo(-14, -baseR - 16);
+        ctx.lineTo(0, -baseR - 6);
+        ctx.lineTo(14, -baseR - 16);
+        ctx.lineTo(18, -baseR + 2);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+      }
+
       // Completion crowns
       if (n.expertCleared) {
         ctx.fillStyle = '#facc15';
         ctx.strokeStyle = INK;
         ctx.lineWidth = 3;
         ctx.beginPath();
-        ctx.arc(28, -28, 12, 0, Math.PI * 2);
+        ctx.arc(baseR * 0.72, -baseR * 0.72, 12, 0, Math.PI * 2);
         ctx.fill();
         ctx.stroke();
         ctx.fillStyle = INK;
         ctx.font = '900 12px "Rubik", sans-serif';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
-        ctx.fillText('E', 28, -27);
+        ctx.fillText('E', baseR * 0.72, -baseR * 0.70);
       } else if (n.regularCleared || n.cleared) {
         ctx.fillStyle = '#10b981';
         ctx.strokeStyle = INK;
         ctx.lineWidth = 3;
         ctx.beginPath();
-        ctx.arc(28, -28, 12, 0, Math.PI * 2);
+        ctx.arc(baseR * 0.72, -baseR * 0.72, 12, 0, Math.PI * 2);
         ctx.fill();
         ctx.stroke();
         ctx.fillStyle = '#ffffff';
         ctx.font = '900 12px "Rubik", sans-serif';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
-        ctx.fillText('✓', 28, -27);
+        ctx.fillText('✓', baseR * 0.72, -baseR * 0.70);
       }
 
       ctx.restore();
@@ -463,14 +613,14 @@ export class OverworldEngine {
       // Label plate
       ctx.font = '700 14px "Rubik", sans-serif';
       const tw = ctx.measureText(n.label).width + 22;
-      ctx.fillStyle = isNear ? '#111827' : '#ffffff';
+      ctx.fillStyle = isNear ? '#111827' : n.isFinal ? '#7f1d1d' : '#ffffff';
       ctx.strokeStyle = INK;
       ctx.lineWidth = 3;
       ctx.beginPath();
       ctx.roundRect(nx - tw / 2, ny + 44, tw, 26, 8);
       ctx.fill();
       ctx.stroke();
-      ctx.fillStyle = isNear ? '#ffffff' : '#111827';
+      ctx.fillStyle = isNear || n.isFinal ? '#ffffff' : '#111827';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillText(n.label, nx, ny + 57.5);
@@ -491,125 +641,246 @@ export class OverworldEngine {
     ctx.restore();
   }
 
+  private drawShipNode(
+    ctx: CanvasRenderingContext2D,
+    nx: number,
+    ny: number,
+    n: MapNode,
+    isNear: boolean
+  ): void {
+    const bob = Math.sin(this.anim * 3.2) * 5;
+    const tilt = Math.sin(this.anim * 2.4) * 0.04;
+
+    // Water foam halo
+    ctx.strokeStyle = isNear ? '#facc15' : n.locked ? 'rgba(255,255,255,0.4)' : 'rgba(250, 204, 21, 0.8)';
+    ctx.lineWidth = isNear ? 5 : 3.5;
+    ctx.beginPath();
+    ctx.ellipse(nx, ny + 22, isNear ? 66 : 56, 20, 0, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.save();
+    ctx.translate(nx, ny - 6 + bob);
+    ctx.rotate(tilt);
+
+    // Mast & waving sail
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 6;
+    ctx.beginPath();
+    ctx.moveTo(0, 6);
+    ctx.lineTo(0, -56);
+    ctx.stroke();
+
+    ctx.fillStyle = n.locked ? '#94a3b8' : n.targetIsland === 2 ? '#ef4444' : '#38bdf8';
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.moveTo(0, -54);
+    ctx.quadraticCurveTo(38 + Math.sin(this.anim * 5) * 4, -36, 4, -12);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Wooden ship hull
+    ctx.fillStyle = n.locked ? '#475569' : '#92400e';
+    ctx.beginPath();
+    ctx.moveTo(-48, 2);
+    ctx.lineTo(48, 2);
+    ctx.quadraticCurveTo(36, 30, 0, 30);
+    ctx.quadraticCurveTo(-36, 30, -48, 2);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Gold trim stripe
+    ctx.fillStyle = n.locked ? '#64748b' : '#facc15';
+    ctx.fillRect(-36, 9, 72, 6);
+
+    // Lock emblem if locked
+    if (n.locked) {
+      ctx.fillStyle = '#0e1117';
+      ctx.beginPath();
+      ctx.arc(0, -18, 16, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#facc15';
+      ctx.font = '900 16px "Rubik", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('🔒', 0, -17);
+    }
+
+    ctx.restore();
+
+    // Ship label plate
+    ctx.font = '700 14px "Rubik", sans-serif';
+    const tw = ctx.measureText(n.label).width + 24;
+    ctx.fillStyle = isNear ? '#111827' : n.locked ? '#334155' : '#facc15';
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.roundRect(nx - tw / 2, ny + 44, tw, 26, 8);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = isNear || n.locked ? '#ffffff' : '#0e1117';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(n.label, nx, ny + 57.5);
+  }
+
   private drawMapPlayer(ctx: CanvasRenderingContext2D): void {
     const moving = Math.abs(this.moveX) > 0.1 || Math.abs(this.moveY) > 0.1 || Boolean(this.targetPos);
-    const bounce = moving ? Math.abs(Math.sin(this.anim * 14)) * 7 : Math.sin(this.anim * 3) * 2;
-    const swing = moving ? Math.sin(this.anim * 14) * 5 : 0;
+    const bounce = moving ? Math.abs(Math.sin(this.anim * 14)) * 7 : Math.sin(this.anim * 3.5) * 2;
+    const swing = moving ? Math.sin(this.anim * 14) * 6 : 0;
 
     // Shadow
     ctx.fillStyle = 'rgba(14, 17, 23, 0.34)';
     ctx.beginPath();
-    ctx.ellipse(this.px, this.py + 8, 19, 7.5, 0, 0, Math.PI * 2);
+    ctx.ellipse(this.px, this.py + 8, 20, 7.5, 0, 0, Math.PI * 2);
     ctx.fill();
 
     ctx.save();
     ctx.translate(this.px, this.py - bounce);
     ctx.scale(this.facing, 1);
+    if (moving) ctx.rotate(0.09);
 
-    ctx.strokeStyle = INK;
-    ctx.lineWidth = 3.5;
-
-    // Red sneakers
-    ctx.fillStyle = '#dc2626';
-    ctx.beginPath();
-    ctx.roundRect(-12 - swing, -7, 13, 9, 4);
-    ctx.roundRect(1 + swing, -7, 14, 9, 4);
-    ctx.fill();
-    ctx.stroke();
-
-    // Dark torso & red shorts
-    ctx.fillStyle = '#1e293b';
-    ctx.beginPath();
-    ctx.roundRect(-10, -24, 20, 14, 6);
-    ctx.fill();
-    ctx.stroke();
-    ctx.fillStyle = '#ef4444';
-    ctx.beginPath();
-    ctx.roundRect(-11, -15, 22, 10, 4);
-    ctx.fill();
-    ctx.stroke();
-
-    // White gloved arms
-    ctx.fillStyle = '#ffffff';
-    ctx.beginPath();
-    ctx.arc(-12, -16 - swing * 0.4, 5, 0, Math.PI * 2);
-    ctx.arc(12, -16 + swing * 0.4, 5, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
-
-    // Side mug handle (makes it unmistakably a red mug / кружка)
-    ctx.lineWidth = 8;
-    ctx.strokeStyle = INK;
-    ctx.beginPath();
-    ctx.arc(-17, -40, 8.5, Math.PI * 0.52, Math.PI * 1.48);
-    ctx.stroke();
-    ctx.lineWidth = 4;
-    ctx.strokeStyle = '#ef4444';
-    ctx.beginPath();
-    ctx.arc(-17, -40, 8.5, Math.PI * 0.52, Math.PI * 1.48);
-    ctx.stroke();
-
-    // Red ceramic mug head
-    ctx.lineWidth = 3.5;
-    ctx.strokeStyle = INK;
-    ctx.fillStyle = '#ef4444';
-    ctx.beginPath();
-    ctx.roundRect(-17, -55, 34, 32, [6, 6, 12, 12]);
-    ctx.fill();
-    ctx.stroke();
-
-    // Cel shadow side on back of mug
-    ctx.fillStyle = '#b91c1c';
-    ctx.beginPath();
-    ctx.roundRect(-15, -51, 9, 25, [3, 0, 0, 9]);
-    ctx.fill();
-
-    // Gloss highlight
-    ctx.fillStyle = 'rgba(255,255,255,0.45)';
-    ctx.beginPath();
-    ctx.roundRect(-5, -49, 4, 15, 2);
-    ctx.fill();
-
-    // Cream foam rim at top of mug
-    ctx.fillStyle = '#fef3c7';
-    ctx.beginPath();
-    ctx.roundRect(-18, -58, 36, 8, 4);
-    ctx.fill();
-    ctx.stroke();
-
-    // Striped red/white bendy straw
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
     ctx.strokeStyle = INK;
-    ctx.lineWidth = 8;
-    ctx.beginPath();
-    ctx.moveTo(-2, -57);
-    ctx.lineTo(-7, -69);
-    ctx.lineTo(6, -73);
-    ctx.stroke();
-    ctx.strokeStyle = '#ffffff';
-    ctx.lineWidth = 4;
-    ctx.stroke();
-    ctx.strokeStyle = '#dc2626';
-    ctx.setLineDash([4, 4]);
-    ctx.stroke();
-    ctx.setLineDash([]);
 
-    // Big classic white cartoon eyes
-    ctx.fillStyle = '#ffffff';
-    ctx.strokeStyle = INK;
-    ctx.lineWidth = 2.4;
+    // White stick legs + chunky brown shoes
+    ctx.lineWidth = 7;
     ctx.beginPath();
-    ctx.ellipse(3, -39, 5.2, 7.2, 0, 0, Math.PI * 2);
-    ctx.ellipse(12, -39, 4.8, 6.8, 0, 0, Math.PI * 2);
+    ctx.moveTo(-5, -14);
+    ctx.lineTo(-7 - swing * 0.7, -4);
+    ctx.moveTo(6, -14);
+    ctx.lineTo(7 + swing * 0.7, -4);
+    ctx.stroke();
+    ctx.lineWidth = 3.5;
+    ctx.strokeStyle = '#f1f5f9';
+    ctx.stroke();
+
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = INK;
+    ctx.fillStyle = '#92400e';
+    ctx.beginPath();
+    ctx.roundRect(-14 - swing * 0.7, -8, 16, 10, [6, 7, 3, 3]);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#a16207';
+    ctx.beginPath();
+    ctx.roundRect(1 + swing * 0.7, -8, 17, 10, [6, 7, 3, 3]);
     ctx.fill();
     ctx.stroke();
 
-    // Pupils
+    // Red shorts & slim black torso
+    ctx.fillStyle = '#dc2626';
+    ctx.beginPath();
+    ctx.roundRect(-11, -18, 22, 11, [4, 4, 6, 6]);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#0e1117';
+    ctx.beginPath();
+    ctx.roundRect(-10, -29, 20, 14, 6);
+    ctx.fill();
+    ctx.stroke();
+
+    // Puffy white gloves
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.arc(-13, -20 - swing * 0.4, 6.2, 0, Math.PI * 2);
+    ctx.arc(13, -20 + swing * 0.4, 6.2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // Left white cup handle
+    ctx.lineWidth = 9;
+    ctx.strokeStyle = INK;
+    ctx.beginPath();
+    ctx.arc(-17, -42, 8.5, Math.PI * 0.52, Math.PI * 1.48);
+    ctx.stroke();
+    ctx.lineWidth = 4.5;
+    ctx.strokeStyle = '#e2e8f0';
+    ctx.beginPath();
+    ctx.arc(-17, -42, 8.5, Math.PI * 0.52, Math.PI * 1.48);
+    ctx.stroke();
+
+    // Red-and-white striped bendy straw
+    ctx.lineWidth = 10;
+    ctx.strokeStyle = INK;
+    ctx.beginPath();
+    ctx.moveTo(-4, -55);
+    ctx.lineTo(-10, -68);
+    ctx.lineTo(-22, -71);
+    ctx.stroke();
+    ctx.lineWidth = 6.2;
+    ctx.strokeStyle = '#ffffff';
+    ctx.stroke();
+    ctx.strokeStyle = '#dc2626';
+    ctx.setLineDash([5, 5]);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    // White ceramic cup head
+    ctx.lineWidth = 3.5;
+    ctx.strokeStyle = INK;
+    ctx.fillStyle = '#f8fafc';
+    ctx.beginPath();
+    ctx.moveTo(-18, -56);
+    ctx.quadraticCurveTo(-19, -28, 0, -26);
+    ctx.quadraticCurveTo(19, -28, 19, -56);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Soft cel shadow
+    ctx.fillStyle = '#cbd5e1';
+    ctx.beginPath();
+    ctx.moveTo(-16, -54);
+    ctx.quadraticCurveTo(-16, -29, -1, -28);
+    ctx.quadraticCurveTo(-8, -34, -8, -54);
+    ctx.closePath();
+    ctx.fill();
+
+    // Top white rim opening
+    ctx.fillStyle = '#f1f5f9';
+    ctx.beginPath();
+    ctx.ellipse(0, -56, 18.5, 5.5, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // Huge adjoining pie-cut cartoon eyes
+    ctx.fillStyle = '#ffffff';
+    ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    ctx.ellipse(3, -44, 8, 9.5, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.ellipse(13.5, -44, 5.8, 9, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
     ctx.fillStyle = INK;
     ctx.beginPath();
-    ctx.arc(4.8, -38.5, 2.3, 0, Math.PI * 2);
-    ctx.arc(13.2, -38.5, 2.2, 0, Math.PI * 2);
+    ctx.ellipse(6.8, -44, 3, 5.8, 0, 0, Math.PI * 2);
+    ctx.ellipse(15.8, -44, 2.3, 5.2, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Tiny red button nose
+    ctx.fillStyle = '#dc2626';
+    ctx.beginPath();
+    ctx.ellipse(13, -34, 3.6, 2.5, -0.2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // Cheerful open grin with red tongue
+    ctx.fillStyle = INK;
+    ctx.beginPath();
+    ctx.moveTo(-8, -35);
+    ctx.quadraticCurveTo(0, -29, 8, -32);
+    ctx.quadraticCurveTo(3, -25, -5, -28);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = '#ef4444';
+    ctx.beginPath();
+    ctx.ellipse(-2, -29, 4.2, 2.4, 0.3, 0, Math.PI * 2);
     ctx.fill();
 
     ctx.restore();

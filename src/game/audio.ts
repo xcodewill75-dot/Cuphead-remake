@@ -9,6 +9,11 @@ type MusicTrack =
   | 'chrono_titan'
   | 'nitro_kraken'
   | 'astra_sphinx'
+  | 'neon_clown'
+  | 'magma_golem'
+  | 'vortex_bird'
+  | 'cyber_queen'
+  | 'metal_dragon'
   | 'tutorial';
 
 const audioPath = (p: string) => `${import.meta.env.BASE_URL}${p.replace(/^\//, '')}`;
@@ -22,6 +27,11 @@ const TRACK_URLS: Record<Exclude<MusicTrack, 'none'>, string> = {
   chrono_titan: audioPath('assets/aistudio/07_-botanic-panic_6e53565f.mp3'),
   nitro_kraken: audioPath('assets/aistudio/07_-botanic-panic_6e53565f.mp3'),
   astra_sphinx: audioPath('assets/aistudio/07_-botanic-panic_6e53565f.mp3'),
+  neon_clown: audioPath('assets/aistudio/07_-botanic-panic_6e53565f.mp3'),
+  magma_golem: audioPath('assets/aistudio/07_-botanic-panic_6e53565f.mp3'),
+  vortex_bird: audioPath('assets/aistudio/07_-botanic-panic_6e53565f.mp3'),
+  cyber_queen: audioPath('assets/aistudio/07_-botanic-panic_6e53565f.mp3'),
+  metal_dragon: audioPath('assets/aistudio/07_-botanic-panic_6e53565f.mp3'),
 };
 
 const KNOCKOUT_URL = audioPath('assets/aistudio/cuphead-a-knockout-sound_47eb20ae.mp3');

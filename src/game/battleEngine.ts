@@ -55,7 +55,7 @@ interface EnemyBullet {
   radius: number;
   color: string;
   parryable: boolean;
-  kind: 'orb' | 'note' | 'gear' | 'buoy' | 'star' | 'wave' | 'ring' | 'homing' | 'laser_warn' | 'laser_beam' | 'fist';
+  kind: 'orb' | 'note' | 'gear' | 'buoy' | 'star' | 'wave' | 'ring' | 'homing' | 'laser_warn' | 'laser_beam' | 'fist' | 'flame' | 'ember_orb' | 'feather';
   life: number;
   maxLife: number;
   angle?: number;
@@ -66,6 +66,8 @@ interface EnemyBullet {
   warnTimer?: number;
   parried?: boolean;
   isTarget?: boolean;
+  splitting?: boolean;
+  hp?: number;
 }
 
 interface Particle {
@@ -85,6 +87,7 @@ interface Afterimage {
   y: number;
   facing: number;
   life: number;
+  smoke?: boolean;
 }
 
 interface BattleOptions {
@@ -176,8 +179,23 @@ export class BattleEngine {
   private enemyBullets: EnemyBullet[] = [];
   private particles: Particle[] = [];
   private afterimages: Afterimage[] = [];
-  private platforms: Array<{ x: number; y: number; w: number }> = [];
+  private platforms: Array<{
+    x: number;
+    y: number;
+    w: number;
+    baseX?: number;
+    baseY?: number;
+    ampX?: number;
+    ampY?: number;
+    spd?: number;
+    phase?: number;
+    prevX?: number;
+  }> = [];
   private bgClouds: Array<{ x: number; y: number; s: number; spd: number }> = [];
+  private dustTimer = 0;
+  private blinkTimer = 2.6;
+  private hurtRecoil = 0;
+  private shootRecoil = 0;
 
   // Input ref
   private input: InputState = {
@@ -232,8 +250,20 @@ export class BattleEngine {
       this.totalPhases = meta.phases;
       this.bossMaxHp = Math.round(this.bossDef.baseHp * meta.hpMult);
       this.bossHp = this.bossMaxHp;
-      this.bBaseX = opts.stageId === 'astra_sphinx' ? 950 : 965;
-      this.bBaseY = opts.stageId === 'nitro_kraken' ? 450 : opts.stageId === 'chrono_titan' ? 410 : 330;
+      this.bBaseX =
+        opts.stageId === 'metal_dragon'
+          ? 990
+          : opts.stageId === 'astra_sphinx' || opts.stageId === 'cyber_queen'
+            ? 950
+            : 965;
+      this.bBaseY =
+        opts.stageId === 'metal_dragon'
+          ? 345
+          : opts.stageId === 'nitro_kraken'
+            ? 450
+            : opts.stageId === 'chrono_titan' || opts.stageId === 'magma_golem'
+              ? 410
+              : 330;
       this.bx = this.bBaseX;
       this.by = this.bBaseY;
 
@@ -252,6 +282,37 @@ export class BattleEngine {
           { x: 200, y: 465, w: 170 },
           { x: 480, y: 430, w: 180 },
         ];
+      } else if (opts.stageId === 'neon_clown') {
+        this.platforms = [
+          { x: 190, y: 455, w: 175 },
+          { x: 495, y: 395, w: 185 },
+        ];
+      } else if (opts.stageId === 'magma_golem') {
+        this.platforms = [
+          { x: 170, y: 460, w: 175 },
+          { x: 440, y: 375, w: 170 },
+          { x: 640, y: 465, w: 145 },
+        ];
+      } else if (opts.stageId === 'vortex_bird') {
+        this.platforms = [
+          { x: 170, y: 465, w: 165, baseX: 170, baseY: 465, ampY: 16, spd: 1.8, phase: 0 },
+          { x: 430, y: 375, w: 175, baseX: 430, baseY: 375, ampY: 20, spd: 1.5, phase: 1.8 },
+          { x: 660, y: 445, w: 150, baseX: 660, baseY: 445, ampY: 14, spd: 2.0, phase: 3.1 },
+        ];
+      } else if (opts.stageId === 'cyber_queen') {
+        this.platforms = [
+          { x: 210, y: 455, w: 165 },
+          { x: 465, y: 370, w: 170 },
+          { x: 250, y: 295, w: 145 },
+        ];
+      } else if (opts.stageId === 'metal_dragon') {
+        // Floating steel tower lifts inspired by Cuphead's Island 2 dragon fight!
+        this.platforms = [
+          { x: 150, y: 465, w: 175, baseX: 150, baseY: 465, ampX: 42, ampY: 14, spd: 1.25, phase: 0 },
+          { x: 380, y: 365, w: 170, baseX: 380, baseY: 365, ampX: 52, ampY: 18, spd: 1.1, phase: 2.1 },
+          { x: 600, y: 450, w: 165, baseX: 600, baseY: 450, ampX: 40, ampY: 16, spd: 1.35, phase: 4.2 },
+          { x: 240, y: 280, w: 155, baseX: 240, baseY: 280, ampX: 45, ampY: 12, spd: 1.0, phase: 1.1 },
+        ];
       } else {
         this.platforms = [
           { x: 210, y: 460, w: 165 },
@@ -259,7 +320,7 @@ export class BattleEngine {
           { x: 270, y: 300, w: 150 },
         ];
       }
-      this.setBanner('ГОТОВЬСЯ! В БОЙ!', 1.6);
+      this.setBanner(opts.stageId === 'metal_dragon' ? 'ФИНАЛЬНЫЙ БОСС!' : 'ГОТОВЬСЯ! В БОЙ!', 1.7);
     }
 
     for (let i = 0; i < 6; i++) {
@@ -423,6 +484,17 @@ export class BattleEngine {
       if (c.x < -160) c.x = ARENA_W + 140;
     }
 
+    // Move drifting platforms (e.g., Metal Dragon steel tower lifts & Vortex Bird ledges)
+    for (const plat of this.platforms) {
+      plat.prevX = plat.x;
+      if (plat.baseX !== undefined && plat.ampX) {
+        plat.x = plat.baseX + Math.sin(this.elapsed * (plat.spd ?? 1) + (plat.phase ?? 0)) * plat.ampX;
+      }
+      if (plat.baseY !== undefined && plat.ampY) {
+        plat.y = plat.baseY + Math.cos(this.elapsed * (plat.spd ?? 1) + (plat.phase ?? 0)) * plat.ampY;
+      }
+    }
+
     const edges = this.consumeEdges();
 
     // Weapon swap
@@ -494,6 +566,10 @@ export class BattleEngine {
     if (this.fireCd > 0) this.fireCd -= dt;
     if (this.muzzleFlash > 0) this.muzzleFlash -= dt;
     if (this.parryFlash > 0) this.parryFlash -= dt;
+    if (this.hurtRecoil > 0) this.hurtRecoil = Math.max(0, this.hurtRecoil - dt * 4);
+    if (this.shootRecoil > 0) this.shootRecoil = Math.max(0, this.shootRecoil - dt * 8);
+    this.blinkTimer -= dt;
+    if (this.blinkTimer < -0.14) this.blinkTimer = 2.4 + Math.random() * 2.2;
 
     // Squash recovery
     this.squashX += (1 - this.squashX) * Math.min(1, dt * 16);
@@ -527,16 +603,23 @@ export class BattleEngine {
       arcadeAudio.dash();
       this.tutDashed = true;
       if (this.opts.equippedCharm === 'smoke_dash') {
-        this.invulnTimer = Math.max(this.invulnTimer, DASH_DURATION + 0.05);
+        this.invulnTimer = Math.max(this.invulnTimer, DASH_DURATION + 0.08);
+        this.spawnSmokePuff(this.px, this.py - 34, 8);
+      } else {
+        this.spawnBurst(this.px, this.py - 30, 8, '#38bdf8');
       }
-      this.spawnBurst(this.px, this.py - 30, 8, '#38bdf8');
     }
 
     if (this.dashTimer > 0) {
       this.dashTimer -= dt;
       this.pvx = this.facing * DASH_SPEED;
       this.pvy = 0;
-      this.afterimages.push({ x: this.px, y: this.py, facing: this.facing, life: 0.18 });
+      const isSmoke = this.opts.equippedCharm === 'smoke_dash';
+      this.afterimages.push({ x: this.px, y: this.py, facing: this.facing, life: 0.2, smoke: isSmoke });
+      if (isSmoke) {
+        this.invulnTimer = Math.max(this.invulnTimer, 0.06);
+        this.spawnSmokePuff(this.px - this.facing * 10, this.py - 32 + (Math.random() - 0.5) * 28, 2);
+      }
     } else {
       const targetVx = this.ducking ? 0 : mx * PLAYER_SPEED;
       this.pvx = targetVx;
@@ -580,18 +663,21 @@ export class BattleEngine {
     // Bounds
     this.px = Math.max(46, Math.min(ARENA_W - 46, this.px));
 
-    // One-way platforms
+    // One-way platforms (including moving platforms)
     let landed = false;
     if (this.pvy >= 0 && !this.input.duckHeld) {
       for (const plat of this.platforms) {
         if (
           this.px >= plat.x - 16 &&
           this.px <= plat.x + plat.w + 16 &&
-          prevY <= plat.y + 8 &&
-          this.py >= plat.y
+          prevY <= plat.y + 18 &&
+          this.py >= plat.y - 4
         ) {
           this.py = plat.y;
           this.pvy = 0;
+          if (plat.prevX !== undefined) {
+            this.px = Math.max(46, Math.min(ARENA_W - 46, this.px + (plat.x - plat.prevX)));
+          }
           landed = true;
           break;
         }
@@ -607,11 +693,26 @@ export class BattleEngine {
     if (landed && !this.onGround) {
       this.squashX = 1.24;
       this.squashY = 0.8;
+      this.spawnSmokePuff(this.px, this.py - 4, 3);
     }
     this.onGround = landed;
 
     if (Math.abs(this.pvx) > 20 && this.onGround) {
-      this.runCycle += dt * 15;
+      this.runCycle += dt * 15.5;
+      this.dustTimer -= dt;
+      if (this.dustTimer <= 0) {
+        this.dustTimer = 0.16;
+        this.particles.push({
+          x: this.px - this.facing * 12,
+          y: this.py - 4,
+          vx: -this.facing * (40 + Math.random() * 50),
+          vy: -25 - Math.random() * 35,
+          size: 5 + Math.random() * 4,
+          color: '#e2e8f0',
+          life: 0.28,
+          maxLife: 0.28,
+        });
+      }
     }
 
     // EX Special
@@ -680,6 +781,7 @@ export class BattleEngine {
     const w = getWeapon(this.activeWeapon);
     this.fireCd = w.fireRate;
     this.muzzleFlash = 0.065;
+    this.shootRecoil = 1;
 
     const sx = this.px + this.aimX * 30;
     const sy = this.py - (this.ducking ? 24 : 38) + this.aimY * 24;
@@ -861,10 +963,12 @@ export class BattleEngine {
   }
 
   private damagePlayer(): void {
-    if (this.invulnTimer > 0 || this.bossDeadTimer > 0 || this.finished) return;
+    const smokeDashImmune = this.dashTimer > 0 && this.opts.equippedCharm === 'smoke_dash';
+    if (smokeDashImmune || this.invulnTimer > 0 || this.bossDeadTimer > 0 || this.finished) return;
     this.hp -= 1;
     this.damageTaken += 1;
     this.invulnTimer = 1.45;
+    this.hurtRecoil = 1;
     this.hitstop = 0.09;
     this.shakeMag = 12;
     this.squashX = 1.4;
@@ -953,19 +1057,41 @@ export class BattleEngine {
     }
 
     // Idle boss motion per character
-    const sway = this.bossPhase >= 3 ? 1.5 : 1;
+    const sway = this.bossPhase >= 3 ? 1.45 : 1;
     if (this.opts.stageId === 'volt_diva') {
       this.bx = this.bBaseX + Math.sin(this.bossAnim * 1.4 * sway) * 55;
       this.by = this.bBaseY + Math.cos(this.bossAnim * 2.1 * sway) * 95;
-    } else if (this.opts.stageId === 'chrono_titan') {
-      this.bx = this.bBaseX + Math.sin(this.bossAnim * 0.8 * sway) * 35;
-      this.by = this.bBaseY + Math.sin(this.bossAnim * 1.8) * 14;
+    } else if (this.opts.stageId === 'chrono_titan' || this.opts.stageId === 'magma_golem') {
+      this.bx = this.bBaseX + Math.sin(this.bossAnim * 0.85 * sway) * 38;
+      this.by = this.bBaseY + Math.sin(this.bossAnim * 1.8) * 16;
     } else if (this.opts.stageId === 'nitro_kraken') {
       this.bx = this.bBaseX + Math.sin(this.bossAnim * 1.0 * sway) * 48;
       this.by = this.bBaseY + Math.sin(this.bossAnim * 1.5) * 26;
+    } else if (this.opts.stageId === 'neon_clown') {
+      this.bx = this.bBaseX + Math.sin(this.bossAnim * 1.7 * sway) * 72;
+      this.by = this.bBaseY + Math.abs(Math.sin(this.bossAnim * 2.4 * sway)) * -70;
+    } else if (this.opts.stageId === 'vortex_bird') {
+      this.bx = this.bBaseX + Math.cos(this.bossAnim * 1.5 * sway) * 68;
+      this.by = this.bBaseY + Math.sin(this.bossAnim * 2.6 * sway) * 95;
+    } else if (this.opts.stageId === 'cyber_queen') {
+      this.bx = this.bBaseX + Math.sin(this.bossAnim * 1.3 * sway) * 58;
+      this.by = this.bBaseY + Math.cos(this.bossAnim * 1.9 * sway) * 72;
+    } else if (this.opts.stageId === 'metal_dragon') {
+      this.bx = this.bBaseX + Math.sin(this.bossAnim * 0.9 * sway) * 44;
+      this.by = this.bBaseY + Math.sin(this.bossAnim * 1.65 * sway) * (this.bossPhase === 3 ? 65 : 42);
     } else {
       this.bx = this.bBaseX + Math.cos(this.bossAnim * 1.2 * sway) * 65;
       this.by = this.bBaseY + Math.sin(this.bossAnim * 2.0 * sway) * 80;
+    }
+
+    // Explicit boss body contact damage (smoke dash passes cleanly through!)
+    const bossHitRadius = this.opts.stageId === 'metal_dragon' ? 92 : 76;
+    const smokeDashImmune = this.dashTimer > 0 && this.opts.equippedCharm === 'smoke_dash';
+    if (
+      !smokeDashImmune &&
+      Math.hypot(this.px - this.bx, this.py - (this.ducking ? 22 : 34) - this.by) <= bossHitRadius + 16
+    ) {
+      this.damagePlayer();
     }
 
     this.bossAttackTimer -= dt;
@@ -1190,6 +1316,446 @@ export class BattleEngine {
         }
         this.bossAttackTimer = isExpert ? 1.1 : 1.55;
       }
+    } else if (this.opts.stageId === 'neon_clown') {
+      if (this.bossPatternIdx === 0) {
+        // Bouncing carnival balls + parryable balloon
+        const n = p >= 3 || isExpert ? 4 : 3;
+        for (let i = 0; i < n; i++) {
+          const pink = i === 1;
+          this.enemyBullets.push({
+            x: this.bx - 60,
+            y: this.by - 20,
+            vx: -(260 + i * 95) * speed,
+            vy: -(240 + (i % 2) * 140),
+            radius: pink ? 23 : 18,
+            color: pink ? '#ff2e97' : i % 2 === 0 ? '#facc15' : '#22d3ee',
+            parryable: pink,
+            kind: 'orb',
+            life: 5.5,
+            maxLife: 5.5,
+            gravity: 780,
+            bounces: 4,
+          });
+        }
+        this.bossAttackTimer = isExpert ? 1.1 : 1.55;
+      } else if (this.bossPatternIdx === 1) {
+        // Spinning carousel star burst
+        const n = p >= 2 || isExpert ? 7 : 5;
+        for (let i = 0; i < n; i++) {
+          const ang = Math.PI + (i - (n - 1) / 2) * 0.22;
+          const pink = i === Math.floor(n / 2);
+          this.enemyBullets.push({
+            x: this.bx - 50,
+            y: this.by,
+            vx: Math.cos(ang) * 380 * speed,
+            vy: Math.sin(ang) * 380 * speed,
+            radius: pink ? 21 : 16,
+            color: pink ? '#ff2e97' : '#ec4899',
+            parryable: pink,
+            kind: 'star',
+            life: 4.8,
+            maxLife: 4.8,
+            angle: ang,
+          });
+        }
+        this.bossAttackTimer = isExpert ? 1.05 : 1.5;
+      } else {
+        // Bumper wave along floor
+        this.enemyBullets.push({
+          x: this.bx - 80,
+          y: GROUND_Y - 26,
+          vx: -520 * speed,
+          vy: 0,
+          radius: 26,
+          color: '#facc15',
+          parryable: false,
+          kind: 'wave',
+          life: 4,
+          maxLife: 4,
+        });
+        this.enemyBullets.push({
+          x: this.bx - 40,
+          y: 350,
+          vx: -360 * speed,
+          vy: 0,
+          radius: 22,
+          color: '#ff2e97',
+          parryable: true,
+          kind: 'buoy',
+          life: 4.5,
+          maxLife: 4.5,
+        });
+        this.bossAttackTimer = isExpert ? 1.05 : 1.45;
+      }
+    } else if (this.opts.stageId === 'magma_golem') {
+      if (this.bossPatternIdx === 0) {
+        // Falling volcanic boulders
+        const n = p >= 3 || isExpert ? 5 : 3;
+        for (let i = 0; i < n; i++) {
+          const pink = i === 2;
+          this.enemyBullets.push({
+            x: 130 + i * (760 / n) + Math.random() * 65,
+            y: -40 - i * 70,
+            vx: (Math.random() - 0.5) * 80,
+            vy: 340 * speed,
+            radius: pink ? 23 : 20,
+            color: pink ? '#ff2e97' : '#ea580c',
+            parryable: pink,
+            kind: 'orb',
+            life: 4.5,
+            maxLife: 4.5,
+            gravity: 340,
+            bounces: 1,
+          });
+        }
+        this.bossAttackTimer = isExpert ? 1.15 : 1.6;
+      } else if (this.bossPatternIdx === 1) {
+        // Lava fist punch
+        this.enemyBullets.push({
+          x: this.bx - 110,
+          y: Math.max(190, Math.min(GROUND_Y - 38, this.py - 32)),
+          vx: -580 * speed,
+          vy: 0,
+          radius: 32,
+          color: '#f97316',
+          parryable: false,
+          kind: 'fist',
+          life: 4,
+          maxLife: 4,
+        });
+        this.bossAttackTimer = isExpert ? 1.05 : 1.45;
+      } else {
+        // Twin magma geyser columns
+        const gx1 = Math.max(120, Math.min(780, this.px));
+        const gx2 = Math.max(120, Math.min(780, this.px + (this.px < 460 ? 250 : -250)));
+        for (const gx of [gx1, gx2]) {
+          this.enemyBullets.push({
+            x: gx - 28,
+            y: 0,
+            vx: 0,
+            vy: 0,
+            radius: 28,
+            w: 56,
+            h: GROUND_Y,
+            color: '#f97316',
+            parryable: false,
+            kind: 'laser_warn',
+            life: 1.45,
+            maxLife: 1.45,
+            warnTimer: 0.82,
+          });
+        }
+        this.bossAttackTimer = isExpert ? 1.3 : 1.8;
+      }
+    } else if (this.opts.stageId === 'vortex_bird') {
+      if (this.bossPatternIdx === 0) {
+        // Sweeping feather fan
+        const n = p >= 3 || isExpert ? 6 : 4;
+        for (let i = 0; i < n; i++) {
+          const ang = Math.PI + (i - (n - 1) / 2) * 0.2;
+          const pink = i === Math.floor(n / 2);
+          this.enemyBullets.push({
+            x: this.bx - 70,
+            y: this.by,
+            vx: Math.cos(ang) * 440 * speed,
+            vy: Math.sin(ang) * 440 * speed,
+            radius: pink ? 21 : 15,
+            color: pink ? '#ff2e97' : '#38bdf8',
+            parryable: pink,
+            kind: 'feather',
+            life: 4.5,
+            maxLife: 4.5,
+            angle: ang,
+          });
+        }
+        this.bossAttackTimer = isExpert ? 0.95 : 1.4;
+      } else if (this.bossPatternIdx === 1) {
+        // Spiral wind rings
+        const n = p >= 2 || isExpert ? 6 : 4;
+        for (let i = 0; i < n; i++) {
+          const ang = (i / n) * Math.PI * 2 + this.bossAnim;
+          this.enemyBullets.push({
+            x: this.bx - 30,
+            y: this.by,
+            vx: Math.cos(ang) * 320 * speed,
+            vy: Math.sin(ang) * 320 * speed,
+            radius: 17,
+            color: i % 2 === 0 ? '#22d3ee' : '#0284c7',
+            parryable: i === 0,
+            kind: 'ring',
+            life: 4.8,
+            maxLife: 4.8,
+          });
+        }
+        this.bossAttackTimer = isExpert ? 1.1 : 1.55;
+      } else {
+        // Falling storm eggs with parryable core
+        for (let i = 0; i < 3; i++) {
+          this.enemyBullets.push({
+            x: 180 + i * 240 + Math.random() * 60,
+            y: -40,
+            vx: -60 * speed,
+            vy: 330 * speed,
+            radius: 20,
+            color: i === 1 ? '#ff2e97' : '#facc15',
+            parryable: i === 1,
+            kind: 'orb',
+            life: 4.5,
+            maxLife: 4.5,
+          });
+        }
+        this.bossAttackTimer = isExpert ? 1.05 : 1.5;
+      }
+    } else if (this.opts.stageId === 'cyber_queen') {
+      if (this.bossPatternIdx === 0) {
+        // Horizontal neon laser + parry prism
+        const ly = p >= 3 ? this.py - 30 : 320 + Math.random() * 190;
+        this.enemyBullets.push({
+          x: 0,
+          y: ly,
+          vx: 0,
+          vy: 0,
+          radius: 20,
+          w: this.bx - 80,
+          h: 32,
+          color: '#c084fc',
+          parryable: false,
+          kind: 'laser_warn',
+          life: 1.45,
+          maxLife: 1.45,
+          warnTimer: 0.78,
+        });
+        this.enemyBullets.push({
+          x: this.bx - 60,
+          y: Math.max(180, ly - 120),
+          vx: -340 * speed,
+          vy: 0,
+          radius: 20,
+          color: '#ff2e97',
+          parryable: true,
+          kind: 'star',
+          life: 4.5,
+          maxLife: 4.5,
+          angle: 0,
+        });
+        this.bossAttackTimer = isExpert ? 1.2 : 1.65;
+      } else if (this.bossPatternIdx === 1) {
+        // Homing cyber pawns
+        const n = p >= 2 || isExpert ? 3 : 2;
+        for (let i = 0; i < n; i++) {
+          this.enemyBullets.push({
+            x: this.bx - 60,
+            y: this.by + (i - 1) * 75,
+            vx: -250 * speed,
+            vy: (i - 1) * 90,
+            radius: 18,
+            color: i === 1 ? '#ff2e97' : '#818cf8',
+            parryable: i === 1,
+            kind: 'homing',
+            life: 3.8,
+            maxLife: 3.8,
+          });
+        }
+        this.bossAttackTimer = isExpert ? 1.15 : 1.6;
+      } else {
+        // Royal radial prism burst
+        const n = p >= 3 || isExpert ? 10 : 7;
+        for (let i = 0; i < n; i++) {
+          const ang = (i / n) * Math.PI * 2 + this.bossAnim;
+          const pink = i % 4 === 0;
+          this.enemyBullets.push({
+            x: this.bx,
+            y: this.by,
+            vx: Math.cos(ang) * 320 * speed,
+            vy: Math.sin(ang) * 320 * speed,
+            radius: pink ? 20 : 14,
+            color: pink ? '#ff2e97' : '#a78bfa',
+            parryable: pink,
+            kind: 'star',
+            life: 5,
+            maxLife: 5,
+            angle: ang,
+          });
+        }
+        this.bossAttackTimer = isExpert ? 1.1 : 1.55;
+      }
+    } else if (this.opts.stageId === 'metal_dragon') {
+      // Cuphead-inspired Metal Dragon inside the Metallic Tower!
+      if (p === 1) {
+        if (this.bossPatternIdx === 0) {
+          // Fiery ring burst (including pink parryable ring)
+          const n = isExpert ? 4 : 3;
+          for (let i = 0; i < n; i++) {
+            const pink = i === n - 1;
+            const ang = Math.atan2(this.py - 34 - (this.by - 50), this.px - (this.bx - 80)) + (i - (n - 1) / 2) * 0.16;
+            this.enemyBullets.push({
+              x: this.bx - 90,
+              y: this.by - 40,
+              vx: Math.cos(ang) * (410 + i * 35) * speed,
+              vy: Math.sin(ang) * (410 + i * 35) * speed,
+              radius: pink ? 24 : 21,
+              color: pink ? '#ff2e97' : '#f97316',
+              parryable: pink,
+              kind: 'ring',
+              life: 5,
+              maxLife: 5,
+            });
+          }
+          this.bossAttackTimer = isExpert ? 1.1 : 1.55;
+        } else if (this.bossPatternIdx === 1) {
+          // Steel eye laser beam warning -> blast
+          const ly = Math.max(180, Math.min(GROUND_Y - 40, this.py - 30));
+          this.enemyBullets.push({
+            x: 0,
+            y: ly,
+            vx: 0,
+            vy: 0,
+            radius: 22,
+            w: this.bx - 90,
+            h: 38,
+            color: '#ef4444',
+            parryable: false,
+            kind: 'laser_warn',
+            life: 1.45,
+            maxLife: 1.45,
+            warnTimer: 0.78,
+          });
+          this.bossAttackTimer = isExpert ? 1.25 : 1.7;
+        } else {
+          // Rising metal tail strike wave
+          this.enemyBullets.push({
+            x: Math.max(110, Math.min(760, this.px)) - 30,
+            y: 0,
+            vx: 0,
+            vy: 0,
+            radius: 30,
+            w: 60,
+            h: GROUND_Y,
+            color: '#cbd5e1',
+            parryable: false,
+            kind: 'laser_warn',
+            life: 1.4,
+            maxLife: 1.4,
+            warnTimer: 0.75,
+          });
+          this.bossAttackTimer = isExpert ? 1.15 : 1.55;
+        }
+      } else if (p === 2) {
+        // Phase 2: Marching bouncing plasma fireballs & leaping sparks (Grim Matchstick style!)
+        if (this.bossPatternIdx === 0 || this.bossPatternIdx === 2) {
+          const count = isExpert ? 5 : 4;
+          for (let i = 0; i < count; i++) {
+            const pink = i === 1;
+            this.enemyBullets.push({
+              x: this.bx - 60 + i * 28,
+              y: GROUND_Y - 28,
+              vx: -(260 + i * 18) * speed,
+              vy: -(i % 2 === 0 ? 520 : 120),
+              radius: pink ? 22 : 19,
+              color: pink ? '#ff2e97' : '#f97316',
+              parryable: pink,
+              kind: 'flame',
+              life: 5.5,
+              maxLife: 5.5,
+              gravity: 880,
+              bounces: 5,
+            });
+          }
+          this.bossAttackTimer = isExpert ? 1.2 : 1.65;
+        } else {
+          // Sweeping mid-air fireball ring + tail warning
+          for (let i = 0; i < 3; i++) {
+            this.enemyBullets.push({
+              x: this.bx - 80,
+              y: 250 + i * 120,
+              vx: -380 * speed,
+              vy: 0,
+              radius: 20,
+              color: i === 1 ? '#ff2e97' : '#fb923c',
+              parryable: i === 1,
+              kind: 'ring',
+              life: 4.5,
+              maxLife: 4.5,
+            });
+          }
+          this.bossAttackTimer = isExpert ? 1.1 : 1.5;
+        }
+      } else {
+        // Phase 3: 3-Headed Mecha-Dragon! Sweeping furnace flamethrower & splitting metallic ember orbs!
+        if (this.bossPatternIdx === 0) {
+          // Splitting metallic ember orbs (shoot them and they split into 4 cross-sparks!)
+          const n = isExpert ? 4 : 3;
+          for (let i = 0; i < n; i++) {
+            this.enemyBullets.push({
+              x: this.bx - 95,
+              y: this.by - 80 + i * 78,
+              vx: -(260 + i * 35) * speed,
+              vy: (i - 1) * 55,
+              radius: 24,
+              color: '#facc15',
+              parryable: false,
+              kind: 'ember_orb',
+              life: 5.2,
+              maxLife: 5.2,
+              splitting: true,
+              hp: 16,
+            });
+          }
+          this.bossAttackTimer = isExpert ? 1.25 : 1.65;
+        } else if (this.bossPatternIdx === 1) {
+          // Central head sweeping furnace flamethrower beam across platform lane!
+          const laneY = Math.max(250, Math.min(GROUND_Y - 52, this.py - 28));
+          this.enemyBullets.push({
+            x: 0,
+            y: laneY,
+            vx: 0,
+            vy: 0,
+            radius: 30,
+            w: this.bx - 95,
+            h: 58,
+            color: '#f97316',
+            parryable: false,
+            kind: 'laser_warn',
+            life: 1.75,
+            maxLife: 1.75,
+            warnTimer: 0.72,
+          });
+          // Pink parryable spark below/above
+          this.enemyBullets.push({
+            x: this.bx - 70,
+            y: laneY > 400 ? laneY - 120 : laneY + 120,
+            vx: -340 * speed,
+            vy: 0,
+            radius: 20,
+            color: '#ff2e97',
+            parryable: true,
+            kind: 'ring',
+            life: 4.5,
+            maxLife: 4.5,
+          });
+          this.bossAttackTimer = isExpert ? 1.3 : 1.75;
+        } else {
+          // Triple-head synchronized flame volley
+          const headOffsets = [-82, 0, 82];
+          for (let i = 0; i < headOffsets.length; i++) {
+            const ang = Math.PI + (i - 1) * 0.22;
+            const pink = i === 1;
+            this.enemyBullets.push({
+              x: this.bx - 105,
+              y: this.by + headOffsets[i],
+              vx: Math.cos(ang) * 430 * speed,
+              vy: Math.sin(ang) * 430 * speed,
+              radius: pink ? 22 : 19,
+              color: pink ? '#ff2e97' : '#ef4444',
+              parryable: pink,
+              kind: 'flame',
+              life: 4.6,
+              maxLife: 4.6,
+            });
+          }
+          this.bossAttackTimer = isExpert ? 0.95 : 1.35;
+        }
+      }
     } else {
       // Astra Sphinx — grand solar finale
       if (this.bossPatternIdx === 0) {
@@ -1293,9 +1859,48 @@ export class BattleEngine {
       b.x += b.vx * dt;
       b.y += b.vy * dt;
 
+      // Metal Dragon Phase 3 splitting metallic ember orbs: hitting them splits them into 4 diagonal cross-sparks!
+      if (b.life > 0) {
+        for (let j = this.enemyBullets.length - 1; j >= 0; j--) {
+          const eb = this.enemyBullets[j];
+          if (!eb.splitting || eb.life <= 0) continue;
+          if (Math.hypot(b.x - eb.x, b.y - eb.y) <= b.radius + eb.radius) {
+            eb.hp = (eb.hp ?? 16) - b.damage;
+            this.spawnBurst(eb.x, eb.y, 4, '#facc15');
+            if (!b.pierce) b.life = 0;
+            if (eb.hp <= 0) {
+              eb.life = 0;
+              arcadeAudio.hitBoss();
+              this.spawnBurst(eb.x, eb.y, 10, '#f97316');
+              const diag = [
+                [1, 1],
+                [1, -1],
+                [-1, 1],
+                [-1, -1],
+              ];
+              for (const [dx, dy] of diag) {
+                this.enemyBullets.push({
+                  x: eb.x,
+                  y: eb.y,
+                  vx: dx * 300,
+                  vy: dy * 300,
+                  radius: 13,
+                  color: '#ef4444',
+                  parryable: false,
+                  kind: 'flame',
+                  life: 2.8,
+                  maxLife: 2.8,
+                });
+              }
+            }
+            break;
+          }
+        }
+      }
+
       // Hit boss / target drone
       const canHit = this.opts.stageId !== 'tutorial' || this.tutorialStep >= 4;
-      if (canHit && Math.hypot(b.x - this.bx, b.y - this.by) <= bossR + b.radius) {
+      if (b.life > 0 && canHit && Math.hypot(b.x - this.bx, b.y - this.by) <= bossR + b.radius) {
         this.bossHp = Math.max(0, this.bossHp - b.damage);
         this.bossHitFlash = 0.08;
         if (!b.isEx) {
@@ -1443,6 +2048,23 @@ export class BattleEngine {
         color: i % 3 === 0 ? '#ffffff' : color,
         life: 0.25 + Math.random() * 0.28,
         maxLife: 0.5,
+      });
+    }
+  }
+
+  private spawnSmokePuff(x: number, y: number, count: number): void {
+    const mult = this.opts.graphics === 'low' ? 0.5 : 1;
+    const actual = Math.max(1, Math.round(count * mult));
+    for (let i = 0; i < actual; i++) {
+      this.particles.push({
+        x: x + (Math.random() - 0.5) * 32,
+        y: y + (Math.random() - 0.5) * 34,
+        vx: (Math.random() - 0.5) * 90,
+        vy: -55 - Math.random() * 80,
+        size: 14 + Math.random() * 14,
+        color: i % 2 === 0 ? '#6366f1' : '#94a3b8',
+        life: 0.34 + Math.random() * 0.22,
+        maxLife: 0.56,
       });
     }
   }
@@ -1677,6 +2299,136 @@ export class BattleEngine {
       ctx.ellipse(0, 0, 220, 56, 0.2, 0, Math.PI * 2);
       ctx.stroke();
       ctx.restore();
+    } else if (this.opts.stageId === 'neon_clown') {
+      // Carnival big-top tents & glowing string lights
+      for (let i = 0; i < 6; i++) {
+        const tx = i * 240 - 40;
+        ctx.fillStyle = i % 2 === 0 ? '#581c87' : '#831843';
+        ctx.beginPath();
+        ctx.moveTo(tx, GROUND_Y);
+        ctx.lineTo(tx + 120, GROUND_Y - 220);
+        ctx.lineTo(tx + 240, GROUND_Y);
+        ctx.closePath();
+        ctx.fill();
+        ctx.fillStyle = '#facc15';
+        ctx.beginPath();
+        ctx.arc(tx + 120, GROUND_Y - 220, 12, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.strokeStyle = 'rgba(250, 204, 21, 0.7)';
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.moveTo(0, 160);
+      ctx.quadraticCurveTo(ARENA_W * 0.5, 250, ARENA_W, 140);
+      ctx.stroke();
+    } else if (this.opts.stageId === 'magma_golem') {
+      // Volcanic cavern arches & glowing lava falls
+      for (let i = 0; i < 4; i++) {
+        const lx = 180 + i * 290;
+        ctx.fillStyle = 'rgba(249, 115, 22, 0.35)';
+        ctx.fillRect(lx, 0, 48, GROUND_Y);
+        ctx.fillStyle = 'rgba(250, 204, 21, 0.45)';
+        ctx.fillRect(lx + 14, 0, 18, GROUND_Y);
+      }
+      ctx.fillStyle = '#292524';
+      ctx.beginPath();
+      ctx.moveTo(-40, GROUND_Y);
+      ctx.lineTo(140, 210);
+      ctx.lineTo(310, GROUND_Y);
+      ctx.lineTo(520, 270);
+      ctx.lineTo(740, GROUND_Y);
+      ctx.closePath();
+      ctx.fill();
+    } else if (this.opts.stageId === 'vortex_bird') {
+      // Sky bridge suspension cables & streaking winds
+      ctx.strokeStyle = 'rgba(255,255,255,0.45)';
+      ctx.lineWidth = 5;
+      for (let i = 0; i < 6; i++) {
+        const wy = 90 + i * 80;
+        const wx = ((this.bossAnim * 320 + i * 220) % (ARENA_W + 240)) - 120;
+        ctx.beginPath();
+        ctx.moveTo(wx, wy);
+        ctx.lineTo(wx - 110, wy);
+        ctx.stroke();
+      }
+      ctx.strokeStyle = 'rgba(15, 23, 42, 0.25)';
+      ctx.lineWidth = 10;
+      ctx.beginPath();
+      ctx.moveTo(120, GROUND_Y);
+      ctx.lineTo(120, 110);
+      ctx.moveTo(860, GROUND_Y);
+      ctx.lineTo(860, 110);
+      ctx.stroke();
+    } else if (this.opts.stageId === 'cyber_queen') {
+      // Mirrored crystal castle spires & diagonal prism beams
+      for (let i = 0; i < 7; i++) {
+        const sx = i * 200;
+        const sh = 180 + (i % 3) * 85;
+        ctx.fillStyle = i % 2 === 0 ? 'rgba(124, 58, 237, 0.35)' : 'rgba(244, 114, 182, 0.25)';
+        ctx.beginPath();
+        ctx.moveTo(sx, GROUND_Y);
+        ctx.lineTo(sx + 65, GROUND_Y - sh);
+        ctx.lineTo(sx + 130, GROUND_Y);
+        ctx.closePath();
+        ctx.fill();
+      }
+    } else if (this.opts.stageId === 'metal_dragon') {
+      // Dramatic Riveted Metallic Tower Interior!
+      // Stormy tall gothic steel windows showing dark sky
+      for (let i = 0; i < 4; i++) {
+        const wx = 120 + i * 300;
+        const winGrad = ctx.createLinearGradient(0, 60, 0, GROUND_Y);
+        winGrad.addColorStop(0, '#0f172a');
+        winGrad.addColorStop(0.7, '#334155');
+        winGrad.addColorStop(1, '#7f1d1d');
+        ctx.fillStyle = winGrad;
+        ctx.strokeStyle = '#0e1117';
+        ctx.lineWidth = 6;
+        ctx.beginPath();
+        ctx.roundRect(wx, 90, 165, 360, [82, 82, 8, 8]);
+        ctx.fill();
+        ctx.stroke();
+        // Occasional lightning flash inside tower windows
+        if (Math.sin(this.bossAnim * 1.9 + i * 2) > 0.96) {
+          ctx.fillStyle = 'rgba(254, 240, 138, 0.35)';
+          ctx.fill();
+        }
+        // Steel window mullions
+        ctx.strokeStyle = '#1e293b';
+        ctx.lineWidth = 8;
+        ctx.beginPath();
+        ctx.moveTo(wx + 82, 90);
+        ctx.lineTo(wx + 82, 450);
+        ctx.moveTo(wx, 270);
+        ctx.lineTo(wx + 165, 270);
+        ctx.stroke();
+      }
+      // Heavy steel support pillars with rivets
+      for (const px of [0, 380, 740, 1100]) {
+        ctx.fillStyle = '#334155';
+        ctx.strokeStyle = INK;
+        ctx.lineWidth = 5;
+        ctx.fillRect(px, 0, 56, GROUND_Y);
+        ctx.strokeRect(px, 0, 56, GROUND_Y);
+        ctx.fillStyle = '#64748b';
+        for (let ry = 40; ry < GROUND_Y; ry += 72) {
+          ctx.beginPath();
+          ctx.arc(px + 14, ry, 5, 0, Math.PI * 2);
+          ctx.arc(px + 42, ry, 5, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+      // Glowing crimson furnace vents along lower wall
+      const ventGlow = 0.55 + Math.sin(this.bossAnim * 5) * 0.25;
+      for (let i = 0; i < 6; i++) {
+        ctx.fillStyle = `rgba(239, 68, 68, ${ventGlow})`;
+        ctx.strokeStyle = INK;
+        ctx.lineWidth = 4;
+        ctx.beginPath();
+        ctx.roundRect(70 + i * 205, GROUND_Y - 76, 86, 48, 12);
+        ctx.fill();
+        ctx.stroke();
+      }
     }
 
     // Ground deck
@@ -1701,19 +2453,42 @@ export class BattleEngine {
   }
 
   private drawPlatforms(ctx: CanvasRenderingContext2D): void {
+    const isTower = this.opts.stageId === 'metal_dragon';
     for (const plat of this.platforms) {
-      ctx.fillStyle = '#ffffff';
-      ctx.strokeStyle = INK;
-      ctx.lineWidth = 4;
-      ctx.beginPath();
-      ctx.roundRect(plat.x, plat.y, plat.w, 20, 10);
-      ctx.fill();
-      ctx.stroke();
+      if (isTower) {
+        // Hovering riveted steel platform with subtle crimson/amber thruster glow
+        ctx.fillStyle = 'rgba(249, 115, 22, 0.32)';
+        ctx.beginPath();
+        ctx.ellipse(plat.x + plat.w * 0.5, plat.y + 26, plat.w * 0.36, 9, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#475569';
+        ctx.strokeStyle = INK;
+        ctx.lineWidth = 4;
+        ctx.beginPath();
+        ctx.roundRect(plat.x, plat.y, plat.w, 22, 8);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = '#94a3b8';
+        ctx.fillRect(plat.x + 10, plat.y + 4, plat.w - 20, 6);
+        ctx.fillStyle = '#facc15';
+        ctx.beginPath();
+        ctx.arc(plat.x + 14, plat.y + 13, 3.2, 0, Math.PI * 2);
+        ctx.arc(plat.x + plat.w - 14, plat.y + 13, 3.2, 0, Math.PI * 2);
+        ctx.fill();
+      } else {
+        ctx.fillStyle = '#ffffff';
+        ctx.strokeStyle = INK;
+        ctx.lineWidth = 4;
+        ctx.beginPath();
+        ctx.roundRect(plat.x, plat.y, plat.w, 20, 10);
+        ctx.fill();
+        ctx.stroke();
 
-      ctx.fillStyle = this.bossDef.floorAccent;
-      ctx.beginPath();
-      ctx.roundRect(plat.x + 8, plat.y + 4, plat.w - 16, 7, 4);
-      ctx.fill();
+        ctx.fillStyle = this.bossDef.floorAccent;
+        ctx.beginPath();
+        ctx.roundRect(plat.x + 8, plat.y + 4, plat.w - 16, 7, 4);
+        ctx.fill();
+      }
     }
   }
 
@@ -1745,186 +2520,343 @@ export class BattleEngine {
   private drawPlayerAfterimages(ctx: CanvasRenderingContext2D): void {
     for (const img of this.afterimages) {
       ctx.save();
-      ctx.globalAlpha = img.life * 2.2;
-      ctx.fillStyle = this.opts.equippedCharm === 'smoke_dash' ? '#6366f1' : '#ef4444';
-      ctx.beginPath();
-      ctx.roundRect(img.x - 18, img.y - 62, 36, 58, 14);
-      ctx.fill();
+      if (img.smoke) {
+        ctx.globalAlpha = img.life * 2.1;
+        ctx.fillStyle = '#6366f1';
+        ctx.beginPath();
+        ctx.arc(img.x, img.y - 34, 24 + (0.2 - img.life) * 55, 0, Math.PI * 2);
+        ctx.fill();
+      } else {
+        ctx.globalAlpha = img.life * 1.9;
+        ctx.fillStyle = '#38bdf8';
+        ctx.beginPath();
+        ctx.roundRect(img.x - 16, img.y - 60, 32, 54, 14);
+        ctx.fill();
+      }
       ctx.restore();
     }
   }
 
   private drawPlayer(ctx: CanvasRenderingContext2D): void {
-    // Blink during invulnerability
-    if (this.invulnTimer > 0 && Math.floor(this.invulnTimer * 18) % 2 === 0) {
+    const isSmokeDash = this.dashTimer > 0 && this.opts.equippedCharm === 'smoke_dash';
+    // Blink during post-hit invulnerability (NOT during smoke dash so player sees cool transparency!)
+    if (!isSmokeDash && this.invulnTimer > 0 && Math.floor(this.invulnTimer * 18) % 2 === 0) {
       return;
     }
 
     // Contact shadow
     const shScale = Math.max(0.35, 1 - (GROUND_Y - this.py) / 480);
-    ctx.fillStyle = 'rgba(14, 17, 23, 0.32)';
+    ctx.fillStyle = 'rgba(14, 17, 23, 0.30)';
     ctx.beginPath();
-    ctx.ellipse(this.px, GROUND_Y + 4, 26 * shScale, 7 * shScale, 0, 0, Math.PI * 2);
+    ctx.ellipse(this.px, GROUND_Y + 4, 28 * shScale, 7.5 * shScale, 0, 0, Math.PI * 2);
     ctx.fill();
 
-    // Flowing coral scarf behind player
-    if (this.scarfPoints.length > 1) {
-      ctx.strokeStyle = INK;
-      ctx.lineWidth = 14;
-      ctx.lineCap = 'round';
-      ctx.lineJoin = 'round';
-      ctx.beginPath();
-      ctx.moveTo(this.scarfPoints[0].x, this.scarfPoints[0].y);
-      for (let i = 1; i < this.scarfPoints.length; i++) {
-        ctx.lineTo(this.scarfPoints[i].x, this.scarfPoints[i].y);
-      }
-      ctx.stroke();
+    // Exact Cuphead-style animated model from attached reference photo
+    const isDashing = this.dashTimer > 0;
+    const isRunning = this.onGround && !this.ducking && !isDashing && Math.abs(this.pvx) > 25;
+    const isJumping = !this.onGround && this.pvy < -60 && !isDashing;
+    const isFalling = !this.onGround && this.pvy >= -60 && !isDashing;
+    const idleBreathe = Math.sin(this.elapsed * 4.5);
+    const runPhase = this.runCycle;
 
-      ctx.strokeStyle = '#ff4d4f';
-      ctx.lineWidth = 8;
-      ctx.stroke();
-    }
+    // Animation transforms (lean, bob, stride, arms, straw sway)
+    let tilt = 0;
+    if (isDashing) tilt = 0.34;
+    else if (isRunning) tilt = 0.16;
+    else if (isJumping) tilt = -0.1;
+    else if (isFalling) tilt = 0.14;
+    else if (this.hurtRecoil > 0) tilt = -0.28 * this.hurtRecoil;
+
+    const bob = isRunning
+      ? -Math.abs(Math.sin(runPhase)) * 7.5
+      : this.ducking
+        ? 14
+        : isDashing
+          ? -3
+          : idleBreathe * 2.1;
+
+    const legA = isRunning ? Math.sin(runPhase) * 14 : isJumping ? -8 : isFalling ? 9 : isDashing ? -16 : 0;
+    const legB = isRunning ? -Math.sin(runPhase) * 14 : isJumping ? 10 : isFalling ? -6 : isDashing ? 12 : 0;
+    const armBackSwing = isRunning ? -Math.sin(runPhase) * 12 : isDashing ? -10 : 0;
+    const armFrontLift = this.muzzleFlash > 0 || this.shootRecoil > 0 ? -4 : isRunning ? Math.sin(runPhase) * 10 : 0;
+    const strawSway = isDashing ? -10 : isRunning ? -6 + Math.sin(runPhase) * 3 : Math.sin(this.elapsed * 4) * 2.5;
+    const blinking = !this.hurtRecoil && this.blinkTimer < 0 && this.parryFlash <= 0;
 
     ctx.save();
     ctx.translate(this.px, this.py);
-    ctx.scale(this.facing * this.squashX, this.squashY * (this.ducking ? 0.72 : 1));
+    if (isSmokeDash) {
+      ctx.globalAlpha = 0.34;
+    }
+    ctx.scale(this.facing * this.squashX, this.squashY * (this.ducking ? 0.78 : 1));
+    ctx.rotate(tilt);
 
-    const bob = this.onGround && Math.abs(this.pvx) > 20 ? Math.sin(this.runCycle) * 3 : 0;
-
-    // Legs & slick sneakers
-    const legSwing = this.onGround && Math.abs(this.pvx) > 20 ? Math.sin(this.runCycle) * 10 : 0;
-    ctx.lineWidth = 4;
+    ctx.lineJoin = 'round';
+    ctx.lineCap = 'round';
     ctx.strokeStyle = INK;
 
-    // Red mug-head hero shoes
+    // ── Back Leg & Chunky Brown Shoe ──
+    const legTopY = -20 + bob * 0.5;
+    const shoeBackX = -10 + legA;
+    const shoeBackY = isJumping ? -12 : isFalling ? -8 : isRunning ? -4 - Math.max(0, Math.cos(runPhase)) * 8 : -2;
+    ctx.lineWidth = 10;
+    ctx.strokeStyle = INK;
+    ctx.beginPath();
+    ctx.moveTo(-7, legTopY);
+    ctx.lineTo(shoeBackX, shoeBackY - 7);
+    ctx.stroke();
+    ctx.lineWidth = 5.5;
+    ctx.strokeStyle = '#e5e7eb';
+    ctx.stroke();
+
+    // Back chunky brown shoe
+    ctx.lineWidth = 4;
+    ctx.strokeStyle = INK;
+    ctx.fillStyle = '#92400e';
+    ctx.beginPath();
+    ctx.roundRect(shoeBackX - 11, shoeBackY - 12, 23, 14, [9, 10, 5, 5]);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#78350f';
+    ctx.fillRect(shoeBackX - 10, shoeBackY - 3, 21, 3.5);
+
+    // ── Front Leg & Chunky Brown Shoe ──
+    const shoeFrontX = 9 + legB;
+    const shoeFrontY = isJumping ? -6 : isFalling ? -11 : isRunning ? -4 - Math.max(0, -Math.cos(runPhase)) * 8 : -2;
+    ctx.lineWidth = 10;
+    ctx.strokeStyle = INK;
+    ctx.beginPath();
+    ctx.moveTo(7, legTopY);
+    ctx.lineTo(shoeFrontX, shoeFrontY - 7);
+    ctx.stroke();
+    ctx.lineWidth = 5.5;
+    ctx.strokeStyle = '#f1f5f9';
+    ctx.stroke();
+
+    // Front chunky brown shoe
+    ctx.lineWidth = 4;
+    ctx.strokeStyle = INK;
+    ctx.fillStyle = '#a16207';
+    ctx.beginPath();
+    ctx.roundRect(shoeFrontX - 9, shoeFrontY - 12, 25, 14, [9, 11, 5, 5]);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#78350f';
+    ctx.fillRect(shoeFrontX - 8, shoeFrontY - 3, 23, 3.5);
+
+    // ── Back Slim Black Arm & Puffy White Glove ──
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 9;
+    ctx.beginPath();
+    ctx.moveTo(-10, -40 + bob);
+    ctx.quadraticCurveTo(-20, -34 + bob, -18 + armBackSwing * 0.5, -24 + bob);
+    ctx.stroke();
+
+    // Back puffy white glove
+    ctx.lineWidth = 3.5;
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.arc(-18 + armBackSwing * 0.5, -22 + bob, 9.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    // Glove cuff
+    ctx.beginPath();
+    ctx.roundRect(-25 + armBackSwing * 0.5, -31 + bob, 14, 5.5, 3);
+    ctx.fill();
+    ctx.stroke();
+
+    // ── Bright Red Shorts ──
+    ctx.lineWidth = 4;
+    ctx.strokeStyle = INK;
     ctx.fillStyle = '#dc2626';
     ctx.beginPath();
-    ctx.roundRect(-14 - legSwing, -14, 21, 14, 7);
+    ctx.roundRect(-16, -28 + bob * 0.7, 32, 16, [5, 5, 9, 9]);
     ctx.fill();
     ctx.stroke();
 
-    // Front shoe
-    ctx.fillStyle = '#ef4444';
+    // ── Slim Black Torso ──
+    ctx.fillStyle = '#0e1117';
     ctx.beginPath();
-    ctx.roundRect(-3 + legSwing, -14, 23, 14, 7);
+    ctx.roundRect(-15, -45 + bob, 30, 22, 10);
     ctx.fill();
     ctx.stroke();
 
-    // Classic dark shirt & red shorts body
-    ctx.fillStyle = '#1e293b';
-    ctx.beginPath();
-    ctx.roundRect(-15, -42 + bob, 30, 22, 9);
-    ctx.fill();
-    ctx.stroke();
-    ctx.fillStyle = '#ef4444';
-    ctx.beginPath();
-    ctx.roundRect(-16, -25 + bob, 32, 13, 6);
-    ctx.fill();
-    ctx.stroke();
-    // Little gold button on shorts
-    ctx.fillStyle = '#facc15';
-    ctx.beginPath();
-    ctx.arc(6, -19 + bob, 2.6, 0, Math.PI * 2);
-    ctx.fill();
-
-    // Red mug handle on back of head (unmistakably a mug / кружка)
-    ctx.lineWidth = 11;
+    // ── Iconic White Ceramic Cup Handle (back/left side) ──
+    ctx.lineWidth = 13;
     ctx.strokeStyle = INK;
     ctx.beginPath();
-    ctx.arc(-22, -56 + bob, 10, Math.PI * 0.5, Math.PI * 1.5);
+    ctx.arc(-22, -62 + bob, 12, Math.PI * 0.52, Math.PI * 1.48);
     ctx.stroke();
-    ctx.lineWidth = 6;
-    ctx.strokeStyle = this.parryFlash > 0 ? '#ff2e97' : '#ef4444';
+    ctx.lineWidth = 6.5;
+    ctx.strokeStyle = this.parryFlash > 0 ? '#ff2e97' : '#e2e8f0';
     ctx.beginPath();
-    ctx.arc(-22, -56 + bob, 10, Math.PI * 0.5, Math.PI * 1.5);
-    ctx.stroke();
-
-    // Red ceramic mug head
-    ctx.lineWidth = 4;
-    ctx.strokeStyle = INK;
-    ctx.fillStyle = this.parryFlash > 0 ? '#ff2e97' : '#ef4444';
-    ctx.beginPath();
-    ctx.roundRect(-22, -73 + bob, 44, 36, [7, 7, 14, 14]);
-    ctx.fill();
+    ctx.arc(-22, -62 + bob, 12, Math.PI * 0.52, Math.PI * 1.48);
     ctx.stroke();
 
-    // Cel-shaded shadow side on the mug
-    if (this.parryFlash <= 0) {
-      ctx.fillStyle = '#b91c1c';
-      ctx.beginPath();
-      ctx.roundRect(-20, -68 + bob, 12, 29, [4, 0, 0, 10]);
-      ctx.fill();
-    }
-
-    // Crisp glossy ceramic highlight
-    ctx.fillStyle = 'rgba(255,255,255,0.45)';
-    ctx.beginPath();
-    ctx.roundRect(-6, -66 + bob, 5, 18, 2.5);
-    ctx.fill();
-
-    // Glowing cream/gold liquid rim at top of mug
-    ctx.fillStyle = this.exCharge >= 100 ? '#facc15' : '#fef3c7';
-    ctx.beginPath();
-    ctx.roundRect(-23, -76 + bob, 46, 9, 4.5);
-    ctx.fill();
-    ctx.stroke();
-
-    // Iconic red-and-white striped bendy straw
+    // ── Red-and-White Striped Bendy Straw (poking out top-back) ──
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
     ctx.strokeStyle = INK;
-    ctx.lineWidth = 10;
+    ctx.lineWidth = 15;
     ctx.beginPath();
-    ctx.moveTo(-4, -75 + bob);
-    ctx.lineTo(-10, -90 + bob);
-    ctx.lineTo(8, -96 + bob);
+    ctx.moveTo(-6, -80 + bob);
+    ctx.lineTo(-14 + strawSway * 0.4, -96 + bob);
+    ctx.lineTo(-30 + strawSway, -101 + bob);
     ctx.stroke();
+
     ctx.strokeStyle = '#ffffff';
-    ctx.lineWidth = 5;
+    ctx.lineWidth = 9.5;
+    ctx.beginPath();
+    ctx.moveTo(-6, -80 + bob);
+    ctx.lineTo(-14 + strawSway * 0.4, -96 + bob);
+    ctx.lineTo(-30 + strawSway, -101 + bob);
     ctx.stroke();
+
     ctx.strokeStyle = '#dc2626';
-    ctx.setLineDash([5, 5]);
+    ctx.lineWidth = 9.5;
+    ctx.setLineDash([7, 7]);
+    ctx.beginPath();
+    ctx.moveTo(-6, -80 + bob);
+    ctx.lineTo(-14 + strawSway * 0.4, -96 + bob);
+    ctx.lineTo(-30 + strawSway, -101 + bob);
     ctx.stroke();
     ctx.setLineDash([]);
 
-    // Big expressive white cartoon eyes
-    ctx.fillStyle = '#ffffff';
+    // ── White/Light-Grey Ceramic Cup Head ──
+    ctx.lineWidth = 4.2;
+    ctx.strokeStyle = INK;
+    ctx.fillStyle = this.parryFlash > 0 ? '#ff2e97' : '#f8fafc';
+    ctx.beginPath();
+    ctx.moveTo(-25, -80 + bob);
+    ctx.quadraticCurveTo(-26, -42 + bob, 0, -40 + bob);
+    ctx.quadraticCurveTo(26, -42 + bob, 26, -80 + bob);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Soft cel shadow along left/bottom of ceramic cup
+    if (this.parryFlash <= 0) {
+      ctx.fillStyle = '#cbd5e1';
+      ctx.beginPath();
+      ctx.moveTo(-23, -76 + bob);
+      ctx.quadraticCurveTo(-23, -44 + bob, -1, -42 + bob);
+      ctx.quadraticCurveTo(-11, -50 + bob, -12, -76 + bob);
+      ctx.closePath();
+      ctx.fill();
+    }
+
+    // Wide curved white top rim opening
+    ctx.fillStyle = this.exCharge >= 100 ? '#fef08a' : '#f1f5f9';
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 3.8;
+    ctx.beginPath();
+    ctx.ellipse(0, -80 + bob, 26, 7.5, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = this.exCharge >= 100 ? '#facc15' : '#e2e8f0';
+    ctx.beginPath();
+    ctx.ellipse(0, -80 + bob, 19, 3.8, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // ── HUGE Adjoining Pie-Cut Cartoon Eyes ──
+    if (blinking) {
+      ctx.strokeStyle = INK;
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.moveTo(-4, -64 + bob);
+      ctx.quadraticCurveTo(6, -61 + bob, 12, -64 + bob);
+      ctx.moveTo(12, -64 + bob);
+      ctx.quadraticCurveTo(19, -61 + bob, 24, -64 + bob);
+      ctx.stroke();
+    } else {
+      ctx.fillStyle = '#ffffff';
+      ctx.strokeStyle = INK;
+      ctx.lineWidth = 3.2;
+      // Left eye
+      ctx.beginPath();
+      ctx.ellipse(4, -65 + bob, 11.5, 13.5, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      // Right eye (slightly narrower on perspective side)
+      ctx.beginPath();
+      ctx.ellipse(19, -65 + bob, 8.2, 12.8, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      // Tall black pie-cut pupils
+      ctx.fillStyle = INK;
+      ctx.beginPath();
+      ctx.ellipse(9.5, -65 + bob, 4.2, 8.4, 0, 0, Math.PI * 2);
+      ctx.ellipse(22.5, -65 + bob, 3.2, 7.8, 0, 0, Math.PI * 2);
+      ctx.fill();
+      // Crisp pie-cut wedge notches
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.moveTo(9.5, -65 + bob);
+      ctx.lineTo(14, -68 + bob);
+      ctx.lineTo(14, -62 + bob);
+      ctx.closePath();
+      ctx.fill();
+    }
+
+    // ── Small Red Button Nose peeking off front cheek ──
+    ctx.fillStyle = '#dc2626';
     ctx.strokeStyle = INK;
     ctx.lineWidth = 2.8;
     ctx.beginPath();
-    ctx.ellipse(2, -55 + bob, 6.8, 9.2, 0, 0, Math.PI * 2);
-    ctx.ellipse(14, -55 + bob, 6.2, 8.6, 0, 0, Math.PI * 2);
+    ctx.ellipse(18, -51 + bob, 5.2, 3.6, -0.25, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
 
-    // Pupils & determined brow
+    // ── Big Cheerful Open Black Grin with Red Tongue ──
     ctx.fillStyle = INK;
     ctx.beginPath();
-    ctx.arc(4.2, -54.5 + bob, 3, 0, Math.PI * 2);
-    ctx.arc(15.6, -54.5 + bob, 2.8, 0, Math.PI * 2);
+    ctx.moveTo(-12, -52 + bob);
+    ctx.quadraticCurveTo(0, -44 + bob, 11, -48 + bob);
+    ctx.quadraticCurveTo(4, -38 + bob, -7, -42 + bob);
+    ctx.quadraticCurveTo(-15, -45 + bob, -12, -52 + bob);
     ctx.fill();
-    ctx.lineWidth = 2.6;
+    // Red tongue inside grin
+    ctx.fillStyle = '#ef4444';
     ctx.beginPath();
-    ctx.moveTo(-2, -66 + bob);
-    ctx.lineTo(18, -63 + bob);
+    ctx.ellipse(-3, -43 + bob, 6.2, 3.6, 0.35, 0, Math.PI * 2);
+    ctx.fill();
+
+    // ── Front Slim Black Arm & Big Puffy White Shooting Glove ──
+    const gunCol = getWeapon(this.activeWeapon).color;
+    const gx = 20 - this.shootRecoil * 5 + (isDashing ? 4 : 0);
+    const gy = -29 + bob + armFrontLift;
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 9;
+    ctx.beginPath();
+    ctx.moveTo(10, -40 + bob);
+    ctx.lineTo(gx - 2, gy - 4);
     ctx.stroke();
 
-    // Blaster glove hand
-    const gunCol = getWeapon(this.activeWeapon).color;
-    ctx.fillStyle = gunCol;
-    ctx.strokeStyle = INK;
+    // Big puffy white cartoon glove
     ctx.lineWidth = 3.5;
+    ctx.fillStyle = '#ffffff';
+    ctx.strokeStyle = INK;
     ctx.beginPath();
-    ctx.arc(18, -32 + bob, 10, 0, Math.PI * 2);
+    ctx.arc(gx, gy, 10.5, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
+    // Glove wrist cuff
+    ctx.beginPath();
+    ctx.roundRect(gx - 8, gy - 11, 14, 5.5, 3);
+    ctx.fill();
+    ctx.stroke();
+    // Subtle weapon tint glow on fingertip
+    ctx.fillStyle = gunCol;
+    ctx.beginPath();
+    ctx.arc(gx + 9, gy - 2, 4.2, 0, Math.PI * 2);
+    ctx.fill();
 
     // Charge aura
     if (this.activeWeapon === 'charge' && this.chargeTime > 0.1) {
       const r = 10 + Math.min(20, this.chargeTime * 22);
       ctx.fillStyle = this.chargeTime >= 0.55 ? '#facc15' : 'rgba(245, 158, 11, 0.55)';
       ctx.beginPath();
-      ctx.arc(28, -32 + bob, r, 0, Math.PI * 2);
+      ctx.arc(gx + 14, gy - 2, r, 0, Math.PI * 2);
       ctx.fill();
     }
 
@@ -1934,7 +2866,7 @@ export class BattleEngine {
       ctx.strokeStyle = gunCol;
       ctx.lineWidth = 3;
       ctx.beginPath();
-      ctx.arc(32, -32 + bob, 12, 0, Math.PI * 2);
+      ctx.arc(gx + 16, gy - 2, 13, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
     }
@@ -2101,6 +3033,241 @@ export class BattleEngine {
       ctx.roundRect(-48, 22, 74, 22, 8);
       ctx.fill();
       ctx.stroke();
+    } else if (this.opts.stageId === 'neon_clown') {
+      // Carnival Neon Clown
+      ctx.fillStyle = flash ? '#ffffff' : '#facc15';
+      ctx.beginPath();
+      ctx.moveTo(-78, -28);
+      ctx.lineTo(0, -124 + pulse);
+      ctx.lineTo(78, -28);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#22d3ee';
+      ctx.beginPath();
+      ctx.arc(0, -124 + pulse, 18, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = flash ? '#ffffff' : '#fef3c7';
+      ctx.beginPath();
+      ctx.arc(0, 4, 82, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#0e1117';
+      ctx.beginPath();
+      ctx.arc(-28, -8, 12, 0, Math.PI * 2);
+      ctx.arc(24, -8, 12, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#ef4444';
+      ctx.beginPath();
+      ctx.arc(-2, 16, 18, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.strokeStyle = '#ec4899';
+      ctx.lineWidth = 7;
+      ctx.beginPath();
+      ctx.arc(-2, 22, 34, 0.15 * Math.PI, 0.85 * Math.PI);
+      ctx.stroke();
+    } else if (this.opts.stageId === 'magma_golem') {
+      // Volcanic Stone & Lava Golem
+      ctx.fillStyle = flash ? '#ffffff' : '#334155';
+      ctx.beginPath();
+      ctx.roundRect(-108, -90, 216, 178, 30);
+      ctx.fill();
+      ctx.stroke();
+      // Glowing magma fissures
+      ctx.strokeStyle = '#f97316';
+      ctx.lineWidth = 10;
+      ctx.beginPath();
+      ctx.moveTo(-64, -76);
+      ctx.lineTo(-10, -24);
+      ctx.lineTo(54, -74);
+      ctx.moveTo(-10, -24);
+      ctx.lineTo(-10, 62);
+      ctx.stroke();
+      ctx.strokeStyle = INK;
+      ctx.lineWidth = 5;
+      // Eyes & furnace mouth
+      ctx.fillStyle = '#facc15';
+      ctx.beginPath();
+      ctx.roundRect(-62, -40, 42, 22, 6);
+      ctx.roundRect(14, -40, 42, 22, 6);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#ea580c';
+      ctx.beginPath();
+      ctx.roundRect(-52, 18, 98, 30, 10);
+      ctx.fill();
+      ctx.stroke();
+    } else if (this.opts.stageId === 'vortex_bird') {
+      // Stormy Vortex Bird
+      for (const side of [-1, 1]) {
+        ctx.save();
+        ctx.scale(side, 1);
+        ctx.fillStyle = flash ? '#ffffff' : '#0284c7';
+        ctx.beginPath();
+        ctx.moveTo(40, -10);
+        ctx.lineTo(155, -80 + pulse * 2.2);
+        ctx.lineTo(145, 36);
+        ctx.lineTo(52, 46);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+        ctx.restore();
+      }
+      ctx.fillStyle = flash ? '#ffffff' : '#22d3ee';
+      ctx.beginPath();
+      ctx.ellipse(0, 0, 78, 86, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#facc15';
+      ctx.beginPath();
+      ctx.moveTo(-102, 0);
+      ctx.lineTo(-34, -22);
+      ctx.lineTo(-34, 22);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.arc(-20, -24, 15, 0, Math.PI * 2);
+      ctx.arc(16, -24, 14, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = INK;
+      ctx.beginPath();
+      ctx.arc(-24, -22, 6, 0, Math.PI * 2);
+      ctx.arc(12, -22, 6, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (this.opts.stageId === 'cyber_queen') {
+      // Royal Cyber Queen
+      ctx.fillStyle = '#facc15';
+      ctx.beginPath();
+      ctx.moveTo(-70, -56);
+      ctx.lineTo(-54, -128);
+      ctx.lineTo(-18, -82);
+      ctx.lineTo(0, -142);
+      ctx.lineTo(18, -82);
+      ctx.lineTo(54, -128);
+      ctx.lineTo(70, -56);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = flash ? '#ffffff' : '#e0e7ff';
+      ctx.beginPath();
+      ctx.roundRect(-78, -62, 156, 134, 34);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#0f172a';
+      ctx.beginPath();
+      ctx.roundRect(-60, -24, 108, 36, 14);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#f472b6';
+      ctx.beginPath();
+      ctx.roundRect(-46, -12, 32, 12, 6);
+      ctx.roundRect(6, -12, 32, 12, 6);
+      ctx.fill();
+    } else if (this.opts.stageId === 'metal_dragon') {
+      // Final Boss: Armored Metallic Dragon (3 Heads in Phase 3!)
+      // Riveted mechanical bat wings
+      for (const side of [-1, 1]) {
+        ctx.save();
+        ctx.scale(side, 1);
+        ctx.fillStyle = flash ? '#ffffff' : '#475569';
+        ctx.beginPath();
+        ctx.moveTo(28, -28);
+        ctx.lineTo(168, -118 + pulse * 2.5);
+        ctx.lineTo(184, 12);
+        ctx.lineTo(118, 52);
+        ctx.lineTo(52, 24);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+        ctx.strokeStyle = '#94a3b8';
+        ctx.lineWidth = 4;
+        ctx.beginPath();
+        ctx.moveTo(40, -18);
+        ctx.lineTo(148, -76 + pulse * 2);
+        ctx.stroke();
+        ctx.restore();
+      }
+      ctx.strokeStyle = INK;
+      ctx.lineWidth = 5;
+
+      // Armored steel neck & chest plates
+      ctx.fillStyle = flash ? '#ffffff' : '#64748b';
+      ctx.beginPath();
+      ctx.roundRect(-52, -70, 126, 196, 44);
+      ctx.fill();
+      ctx.stroke();
+      // Glowing furnace belly core
+      ctx.fillStyle = this.bossPhase >= 3 ? '#ef4444' : '#f97316';
+      ctx.beginPath();
+      ctx.roundRect(-36, -6, 62, 86, 18);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#0e1117';
+      for (let gy = 14; gy <= 56; gy += 18) {
+        ctx.fillRect(-30, gy, 50, 7);
+      }
+
+      const drawDragonHead = (hx: number, hy: number, sc: number, fiery: boolean) => {
+        ctx.save();
+        ctx.translate(hx, hy);
+        ctx.scale(sc, sc);
+        // Steel horns
+        ctx.fillStyle = '#94a3b8';
+        ctx.beginPath();
+        ctx.moveTo(-6, -42);
+        ctx.lineTo(28, -94);
+        ctx.lineTo(24, -36);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+        // Snout & jaw
+        ctx.fillStyle = flash ? '#ffffff' : '#cbd5e1';
+        ctx.beginPath();
+        ctx.roundRect(-92, -36, 134, 62, [22, 16, 18, 22]);
+        ctx.fill();
+        ctx.stroke();
+        // Furnace open jaw glow
+        ctx.fillStyle = fiery ? '#facc15' : '#ef4444';
+        ctx.beginPath();
+        ctx.roundRect(-86, 12, 84, 24, 10);
+        ctx.fill();
+        ctx.stroke();
+        // Metallic teeth
+        ctx.fillStyle = '#ffffff';
+        for (let tx = -76; tx <= -20; tx += 18) {
+          ctx.beginPath();
+          ctx.moveTo(tx, 12);
+          ctx.lineTo(tx + 7, 25);
+          ctx.lineTo(tx + 14, 12);
+          ctx.closePath();
+          ctx.fill();
+        }
+        // Visor glowing eye
+        ctx.fillStyle = '#0f172a';
+        ctx.beginPath();
+        ctx.roundRect(-56, -24, 46, 20, 8);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = '#ef4444';
+        ctx.beginPath();
+        ctx.arc(-40, -14, 6.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      };
+
+      if (this.bossPhase >= 3 && !isKo) {
+        // 3 DISTINCT STEEL DRAGON HEADS!
+        drawDragonHead(-28, -96 + Math.sin(this.bossAnim * 5) * 9, 0.78, true);
+        drawDragonHead(-28, 72 + Math.cos(this.bossAnim * 5) * 9, 0.78, false);
+        drawDragonHead(-48, -12, 0.96, true);
+      } else {
+        drawDragonHead(-32, -48, 1.05, this.bossPhase >= 2);
+      }
     } else {
       // Astra Sphinx
       // Wings
@@ -2345,6 +3512,50 @@ export class BattleEngine {
         ctx.closePath();
         ctx.fill();
         ctx.stroke();
+      } else if (b.kind === 'feather') {
+        ctx.beginPath();
+        ctx.ellipse(0, 0, b.radius * 1.35, b.radius * 0.48, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(-b.radius * 0.8, -2.5, b.radius * 1.6, 5);
+      } else if (b.kind === 'flame') {
+        ctx.beginPath();
+        ctx.arc(0, 0, b.radius, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = '#fef08a';
+        ctx.beginPath();
+        ctx.arc(0, 2, b.radius * 0.56, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (b.kind === 'ember_orb') {
+        ctx.beginPath();
+        ctx.arc(0, 0, b.radius, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = '#ef4444';
+        ctx.beginPath();
+        ctx.arc(0, 0, b.radius * 0.55, 0, Math.PI * 2);
+        ctx.fill();
+        // Little X cross hinting it splits when shot!
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 3.5;
+        ctx.beginPath();
+        ctx.moveTo(-8, -8);
+        ctx.lineTo(8, 8);
+        ctx.moveTo(8, -8);
+        ctx.lineTo(-8, 8);
+        ctx.stroke();
+      } else if (b.kind === 'ring') {
+        ctx.fillStyle = b.color;
+        ctx.beginPath();
+        ctx.arc(0, 0, b.radius, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = '#0f172a';
+        ctx.beginPath();
+        ctx.arc(0, 0, b.radius * 0.44, 0, Math.PI * 2);
+        ctx.fill();
       } else {
         ctx.beginPath();
         ctx.arc(0, 0, b.radius, 0, Math.PI * 2);

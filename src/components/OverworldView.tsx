@@ -1,8 +1,10 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  Anchor,
   Award,
   Backpack,
   Coins,
+  Crown,
   Home,
   Lock,
   Play,
@@ -28,6 +30,7 @@ interface OverworldViewProps {
   onToggleCharm: (id: CharmId) => void;
   onStartTutorial: () => void;
   onStartBoss: (bossId: BossId, difficulty: Difficulty) => void;
+  onSailToIsland: (island: 1 | 2) => void;
   onOpenAchievements: () => void;
   onOpenSettings: () => void;
   onGoTitle: () => void;
@@ -42,6 +45,7 @@ export const OverworldView: React.FC<OverworldViewProps> = ({
   onToggleCharm,
   onStartTutorial,
   onStartBoss,
+  onSailToIsland,
   onOpenAchievements,
   onOpenSettings,
   onGoTitle,
@@ -55,6 +59,8 @@ export const OverworldView: React.FC<OverworldViewProps> = ({
   const [selectedBossId, setSelectedBossId] = useState<BossId | null>(null);
   const [difficulty, setDifficulty] = useState<Difficulty>('regular');
   const [equipOpen, setEquipOpen] = useState(false);
+  const [sailingTo, setSailingTo] = useState<1 | 2 | null>(null);
+  const [lockNotice, setLockNotice] = useState<string | null>(null);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -120,6 +126,20 @@ export const OverworldView: React.FC<OverworldViewProps> = ({
       onStartTutorial();
     } else if (node.kind === 'shop') {
       onOpenShop();
+    } else if (node.kind === 'ship') {
+      if (node.locked) {
+        setLockNotice('Пройди всех 4 боссов 1 острова на Regular или выше!');
+        window.setTimeout(() => setLockNotice(null), 2800);
+        return;
+      }
+      const target = node.targetIsland ?? 2;
+      setSailingTo(target);
+      window.setTimeout(() => {
+        onSailToIsland(target);
+      }, 360);
+      window.setTimeout(() => {
+        setSailingTo(null);
+      }, 760);
     } else {
       const id = node.id as BossId;
       setSelectedBossId(id);
@@ -150,11 +170,13 @@ export const OverworldView: React.FC<OverworldViewProps> = ({
   const selectedRec = selectedBossId ? save.bosses[selectedBossId] : null;
   const expertOpen = selectedBossId ? isExpertUnlocked(save, selectedBossId) : false;
 
-  const clearedRegular = BOSSES.filter((b) => save.bosses[b.id].regular).length;
-  const clearedExpert = BOSSES.filter((b) => save.bosses[b.id].expert).length;
+  const islandBosses = BOSSES.filter((b) => b.island === save.currentIsland);
+  const clearedRegular = islandBosses.filter((b) => save.bosses[b.id].regular).length;
+  const clearedExpert = islandBosses.filter((b) => save.bosses[b.id].expert).length;
+  const totalIslandBosses = islandBosses.length;
 
   return (
-    <div className="relative h-[100dvh] w-full overflow-hidden bg-sky-400">
+    <div className={`relative h-[100dvh] w-full overflow-hidden ${save.currentIsland === 2 ? 'bg-indigo-950' : 'bg-sky-400'}`}>
       <canvas
         ref={canvasRef}
         onPointerDown={handleCanvasPointer}
@@ -179,12 +201,16 @@ export const OverworldView: React.FC<OverworldViewProps> = ({
               <span className="font-mono-num">{save.coins}</span>
             </span>
             <span aria-hidden="true" className="text-slate-300">·</span>
+            <span className="font-extrabold text-indigo-700">
+              Остров {save.currentIsland}
+            </span>
+            <span aria-hidden="true" className="hidden sm:inline text-slate-300">·</span>
             <span className="hidden sm:inline text-slate-600">
               {getWeapon(save.equippedPrimary).name}
               {save.equippedSecondary ? ` / ${getWeapon(save.equippedSecondary).name}` : ''}
             </span>
             <span className="sm:hidden font-mono-num text-slate-700">
-              {clearedRegular}/4
+              {clearedRegular}/{totalIslandBosses}
             </span>
           </div>
         </div>
@@ -229,32 +255,60 @@ export const OverworldView: React.FC<OverworldViewProps> = ({
 
       {/* Progress readout on desktop bottom-left */}
       <div className="pointer-events-none fixed bottom-4 left-4 z-10 hidden md:flex items-center gap-3 rounded-xl border-[2.5px] border-[#0e1117] bg-white/90 px-3.5 py-2 text-xs font-bold text-[#0e1117] shadow-[0_3px_0_#0e1117]">
+        <span>Остров {save.currentIsland}</span>
+        <span aria-hidden="true" className="text-slate-300">·</span>
         <span>Regular</span>
-        <span className="font-mono-num text-amber-600">{clearedRegular}/4</span>
+        <span className="font-mono-num text-amber-600">{clearedRegular}/{totalIslandBosses}</span>
         <span aria-hidden="true" className="text-slate-300">·</span>
         <span>Expert</span>
-        <span className="font-mono-num text-rose-600">{clearedExpert}/4</span>
+        <span className="font-mono-num text-rose-600">{clearedExpert}/{totalIslandBosses}</span>
         <span aria-hidden="true" className="text-slate-300">·</span>
         <span className="text-slate-500">WASD или тап по острову</span>
       </div>
 
+      {/* Locked Ship Notice */}
+      {lockNotice && (
+        <div className="pointer-events-none fixed top-20 left-1/2 z-30 -translate-x-1/2">
+          <div className="ink-panel-sm animate-pop-in flex items-center gap-2 rounded-xl bg-amber-300 px-4 py-2 text-xs sm:text-sm font-extrabold text-[#0e1117] whitespace-nowrap">
+            <Lock className="h-4 w-4 shrink-0" />
+            <span>{lockNotice}</span>
+          </div>
+        </div>
+      )}
+
       {/* Floating Proximity Action Button */}
-      {nearbyNode && !selectedBossId && !equipOpen && (
+      {nearbyNode && !selectedBossId && !equipOpen && !sailingTo && (
         <div className="pointer-events-auto fixed bottom-6 left-1/2 z-20 -translate-x-1/2 safe-pb">
           <button
             type="button"
             onClick={() => openNode(nearbyNode)}
-            className="ink-btn animate-pop-in flex min-h-[54px] items-center gap-2.5 rounded-2xl bg-[#ff4d4f] px-6 py-3 text-base font-extrabold text-white whitespace-nowrap"
+            className={`ink-btn animate-pop-in flex min-h-[54px] items-center gap-2.5 rounded-2xl px-6 py-3 text-base font-extrabold whitespace-nowrap ${
+              nearbyNode.kind === 'ship'
+                ? nearbyNode.locked
+                  ? 'bg-slate-600 text-white'
+                  : 'bg-amber-400 text-[#0e1117]'
+                : 'bg-[#ff4d4f] text-white'
+            }`}
           >
             {nearbyNode.kind === 'tutorial' ? (
               <Target className="h-5 w-5" />
             ) : nearbyNode.kind === 'shop' ? (
               <ShoppingBag className="h-5 w-5" />
+            ) : nearbyNode.kind === 'ship' ? (
+              nearbyNode.locked ? <Lock className="h-5 w-5" /> : <Anchor className="h-5 w-5" />
             ) : (
               <Play className="h-5 w-5 fill-current" />
             )}
             <span>
-              {nearbyNode.kind === 'boss' ? `Бой: ${nearbyNode.label}` : nearbyNode.label}
+              {nearbyNode.kind === 'boss'
+                ? `Бой: ${nearbyNode.label}`
+                : nearbyNode.kind === 'ship'
+                  ? nearbyNode.locked
+                    ? `${nearbyNode.label} · Закрыто`
+                    : nearbyNode.targetIsland === 2
+                      ? 'Отплыть на 2 остров'
+                      : 'Вернуться на 1 остров'
+                  : nearbyNode.label}
             </span>
           </button>
         </div>
@@ -296,6 +350,12 @@ export const OverworldView: React.FC<OverworldViewProps> = ({
               />
               <div className="absolute inset-0 bg-gradient-to-t from-[#0e1117]/85 via-[#0e1117]/20 to-transparent" />
               <div className="absolute bottom-3 left-4 right-4 text-white">
+                {selectedBoss.isFinal && (
+                  <div className="mb-1 inline-flex items-center gap-1 rounded-md bg-amber-400 px-2 py-0.5 text-[10px] font-black uppercase tracking-wide text-[#0e1117]">
+                    <Crown className="h-3 w-3" />
+                    <span>Финальный босс</span>
+                  </div>
+                )}
                 <div className="text-xs font-semibold text-white/85">{selectedBoss.arenaName}</div>
                 <h2 className="font-display text-2xl font-black leading-tight">
                   {selectedBoss.name}
@@ -383,6 +443,16 @@ export const OverworldView: React.FC<OverworldViewProps> = ({
           onToggleCharm={onToggleCharm}
           onClose={() => setEquipOpen(false)}
         />
+      )}
+
+      {/* Smooth Sailing Transition Overlay */}
+      {sailingTo && (
+        <div className="fixed inset-0 z-50 flex flex-col items-center justify-center gap-3 bg-[#0e1525]/95 text-white backdrop-blur-sm animate-pop-in">
+          <Anchor className="h-12 w-12 text-amber-400 animate-bounce" />
+          <p className="font-display text-2xl font-black tracking-tight">
+            {sailingTo === 2 ? 'Плывём на 2 остров…' : 'Возвращаемся на 1 остров…'}
+          </p>
+        </div>
       )}
     </div>
   );

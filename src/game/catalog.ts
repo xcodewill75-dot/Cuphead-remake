@@ -4,10 +4,35 @@ import {
   BossId,
   CharmDef,
   Difficulty,
+  SaveData,
   WeaponDef,
 } from './types';
 
 const assetPath = (p: string) => `${import.meta.env.BASE_URL}${p.replace(/^\//, '')}`;
+
+function svgUri(svg: string): string {
+  return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+}
+
+const PORTRAIT_NEON_CLOWN = svgUri(
+  `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 240"><defs><linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#4c1d95"/><stop offset="1" stop-color="#ec4899"/></linearGradient></defs><rect width="240" height="240" fill="url(#bg)"/><circle cx="120" cy="128" r="70" fill="#fef3c7" stroke="#0e1117" stroke-width="10"/><path d="M52 108 Q120 26 188 108 Z" fill="#facc15" stroke="#0e1117" stroke-width="9"/><circle cx="120" cy="40" r="16" fill="#22d3ee" stroke="#0e1117" stroke-width="8"/><circle cx="96" cy="122" r="14" fill="#0e1117"/><circle cx="144" cy="122" r="14" fill="#0e1117"/><circle cx="100" cy="117" r="5" fill="#22d3ee"/><circle cx="148" cy="117" r="5" fill="#22d3ee"/><circle cx="120" cy="144" r="16" fill="#ef4444" stroke="#0e1117" stroke-width="7"/><path d="M84 166 Q120 198 156 166" fill="none" stroke="#0e1117" stroke-width="9" stroke-linecap="round"/></svg>`
+);
+
+const PORTRAIT_MAGMA_GOLEM = svgUri(
+  `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 240"><defs><linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#450a0a"/><stop offset="1" stop-color="#ea580c"/></linearGradient></defs><rect width="240" height="240" fill="url(#bg)"/><polygon points="56,64 120,28 184,64 202,154 156,210 84,210 38,154" fill="#334155" stroke="#0e1117" stroke-width="10" stroke-linejoin="round"/><path d="M68 118 L108 128 L88 150 Z" fill="#facc15" stroke="#0e1117" stroke-width="6"/><path d="M172 118 L132 128 L152 150 Z" fill="#facc15" stroke="#0e1117" stroke-width="6"/><rect x="78" y="166" width="84" height="24" rx="8" fill="#f97316" stroke="#0e1117" stroke-width="7"/><path d="M100 54 L120 84 L144 58" fill="none" stroke="#fb923c" stroke-width="8" stroke-linecap="round"/></svg>`
+);
+
+const PORTRAIT_VORTEX_BIRD = svgUri(
+  `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 240"><defs><linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#0369a1"/><stop offset="1" stop-color="#38bdf8"/></linearGradient></defs><rect width="240" height="240" fill="url(#bg)"/><path d="M22 146 L76 92 L92 162 Z" fill="#0ea5e9" stroke="#0e1117" stroke-width="8" stroke-linejoin="round"/><path d="M218 146 L164 92 L148 162 Z" fill="#0ea5e9" stroke="#0e1117" stroke-width="8" stroke-linejoin="round"/><ellipse cx="120" cy="126" rx="60" ry="70" fill="#22d3ee" stroke="#0e1117" stroke-width="10"/><polygon points="100,126 140,126 120,166" fill="#facc15" stroke="#0e1117" stroke-width="8" stroke-linejoin="round"/><circle cx="96" cy="100" r="14" fill="#ffffff" stroke="#0e1117" stroke-width="6"/><circle cx="144" cy="100" r="14" fill="#ffffff" stroke="#0e1117" stroke-width="6"/><circle cx="99" cy="102" r="6" fill="#0e1117"/><circle cx="141" cy="102" r="6" fill="#0e1117"/></svg>`
+);
+
+const PORTRAIT_CYBER_QUEEN = svgUri(
+  `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 240"><defs><linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1e1b4b"/><stop offset="1" stop-color="#7c3aed"/></linearGradient></defs><rect width="240" height="240" fill="url(#bg)"/><polygon points="56,94 74,40 106,74 120,28 134,74 166,40 184,94" fill="#facc15" stroke="#0e1117" stroke-width="8" stroke-linejoin="round"/><rect x="64" y="92" width="112" height="106" rx="28" fill="#e0e7ff" stroke="#0e1117" stroke-width="10"/><rect x="80" y="122" width="80" height="28" rx="12" fill="#0f172a" stroke="#0e1117" stroke-width="6"/><rect x="92" y="131" width="20" height="10" rx="5" fill="#f472b6"/><rect x="128" y="131" width="20" height="10" rx="5" fill="#f472b6"/><path d="M98 172 Q120 184 142 172" fill="none" stroke="#0e1117" stroke-width="7" stroke-linecap="round"/></svg>`
+);
+
+const PORTRAIT_METAL_DRAGON = svgUri(
+  `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 240"><defs><linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#0f172a"/><stop offset="0.55" stop-color="#334155"/><stop offset="1" stop-color="#dc2626"/></linearGradient></defs><rect width="240" height="240" fill="url(#bg)"/><path d="M62 72 L38 22 L92 58 Z" fill="#94a3b8" stroke="#0e1117" stroke-width="8" stroke-linejoin="round"/><path d="M178 72 L202 22 L148 58 Z" fill="#94a3b8" stroke="#0e1117" stroke-width="8" stroke-linejoin="round"/><path d="M48 118 L76 62 L164 62 L192 118 L174 196 L66 196 Z" fill="#cbd5e1" stroke="#0e1117" stroke-width="10" stroke-linejoin="round"/><rect x="64" y="102" width="112" height="32" rx="10" fill="#0f172a" stroke="#0e1117" stroke-width="6"/><polygon points="78,112 112,118 82,126" fill="#ef4444"/><polygon points="162,112 128,118 158,126" fill="#ef4444"/><path d="M78 164 L162 164" stroke="#f97316" stroke-width="14" stroke-linecap="round"/><path d="M78 164 L162 164" stroke="#0e1117" stroke-width="5" stroke-dasharray="16 10"/></svg>`
+);
 
 export const ASSETS = {
   titleBg: assetPath('src/assets/images/hero_title_bg_1798240560748.jpg'),
@@ -33,8 +58,8 @@ export const DIFFICULTY_META: Record<
   simple: {
     label: 'Simple',
     subtitle: 'Спокойнее, 2 фазы',
-    hpMult: 0.72,
-    speedMult: 0.8,
+    hpMult: 0.78,
+    speedMult: 0.82,
     phases: 2,
     color: '#10b981',
     badgeBg: 'bg-emerald-500',
@@ -50,8 +75,8 @@ export const DIFFICULTY_META: Record<
   },
   expert: {
     label: 'Expert',
-    subtitle: 'Макс. скорость и накал',
-    hpMult: 1.38,
+    subtitle: '1.5× HP и макс. скорость',
+    hpMult: 1.5,
     speedMult: 1.24,
     phases: 3,
     color: '#ef4444',
@@ -140,9 +165,9 @@ export const CHARMS: CharmDef[] = [
   },
   {
     id: 'smoke_dash',
-    name: 'Призрачный рывок',
-    shortTag: 'Неуязвимость',
-    description: 'Во время рывка герой полностью проходит сквозь атаки.',
+    name: 'Дымовая шашка',
+    shortTag: 'Неуязвимость в рывке',
+    description: 'Во время рывка ты становишься полупрозрачным и не получаешь урон.',
     price: 4,
     color: '#6366f1',
     accent: '#e0e7ff',
@@ -168,8 +193,10 @@ export const CHARMS: CharmDef[] = [
 ];
 
 export const BOSSES: BossDef[] = [
+  // ── Island 1 ──────────────────────────────────────────
   {
     id: 'volt_diva',
+    island: 1,
     name: 'Вольт-Дива',
     arenaName: 'Нео-крыша заката',
     subtitle: 'Звуковые волны, диско-сферы и розовые ноты',
@@ -180,12 +207,13 @@ export const BOSSES: BossDef[] = [
     skyBottom: '#fb923c',
     floorColor: '#1e293b',
     floorAccent: '#22d3ee',
-    baseHp: 980,
+    baseHp: 1550,
     rewardCoins: { simple: 3, regular: 5, expert: 7 },
-    mapPos: { x: 0.42, y: 0.38 },
+    mapPos: { x: 0.4, y: 0.36 },
   },
   {
     id: 'chrono_titan',
+    island: 1,
     name: 'Хроно-Титан',
     arenaName: 'Золотая кузня',
     subtitle: 'Ракетные кулаки, шестерни и лазерный луч',
@@ -196,12 +224,13 @@ export const BOSSES: BossDef[] = [
     skyBottom: '#f59e0b',
     floorColor: '#334155',
     floorAccent: '#fbbf24',
-    baseHp: 1180,
+    baseHp: 1820,
     rewardCoins: { simple: 3, regular: 6, expert: 8 },
-    mapPos: { x: 0.62, y: 0.28 },
+    mapPos: { x: 0.59, y: 0.28 },
   },
   {
     id: 'nitro_kraken',
+    island: 1,
     name: 'Нитро-Кракен',
     arenaName: 'Аква-порт',
     subtitle: 'Щупальца, буйки-бомбы и неоновый шторм',
@@ -212,12 +241,13 @@ export const BOSSES: BossDef[] = [
     skyBottom: '#67e8f9',
     floorColor: '#0f172a',
     floorAccent: '#2dd4bf',
-    baseHp: 1320,
+    baseHp: 2050,
     rewardCoins: { simple: 4, regular: 6, expert: 9 },
-    mapPos: { x: 0.57, y: 0.68 },
+    mapPos: { x: 0.55, y: 0.67 },
   },
   {
     id: 'astra_sphinx',
+    island: 1,
     name: 'Астра-Сфинкс',
     arenaName: 'Орбитальный храм',
     subtitle: 'Призмы, солнечные лучи и спираль галактики',
@@ -228,15 +258,108 @@ export const BOSSES: BossDef[] = [
     skyBottom: '#3b82f6',
     floorColor: '#1e1b4b',
     floorAccent: '#facc15',
-    baseHp: 1520,
+    baseHp: 2350,
     rewardCoins: { simple: 5, regular: 8, expert: 12 },
-    mapPos: { x: 0.81, y: 0.48 },
+    mapPos: { x: 0.74, y: 0.44 },
+  },
+
+  // ── Island 2 ──────────────────────────────────────────
+  {
+    id: 'neon_clown',
+    island: 2,
+    name: 'Неон-Клоун',
+    arenaName: 'Ярмарка огней',
+    subtitle: 'Прыгающие шары, карусель сфер и звёздные залпы',
+    portrait: PORTRAIT_NEON_CLOWN,
+    primaryColor: '#ec4899',
+    secondaryColor: '#facc15',
+    skyTop: '#3b0764',
+    skyBottom: '#f472b6',
+    floorColor: '#1e1b4b',
+    floorAccent: '#facc15',
+    baseHp: 2150,
+    rewardCoins: { simple: 4, regular: 7, expert: 10 },
+    mapPos: { x: 0.28, y: 0.36 },
+  },
+  {
+    id: 'magma_golem',
+    island: 2,
+    name: 'Магма-Голем',
+    arenaName: 'Плавильня',
+    subtitle: 'Раскалённые валуны, лавовые волны и гейзеры',
+    portrait: PORTRAIT_MAGMA_GOLEM,
+    primaryColor: '#ea580c',
+    secondaryColor: '#facc15',
+    skyTop: '#450a0a',
+    skyBottom: '#f97316',
+    floorColor: '#1c1917',
+    floorAccent: '#fb923c',
+    baseHp: 2450,
+    rewardCoins: { simple: 5, regular: 8, expert: 11 },
+    mapPos: { x: 0.46, y: 0.27 },
+  },
+  {
+    id: 'vortex_bird',
+    island: 2,
+    name: 'Вихрь-Птица',
+    arenaName: 'Небесный мост',
+    subtitle: 'Перья-лезвия, кольца вихря и штормовые бомбы',
+    portrait: PORTRAIT_VORTEX_BIRD,
+    primaryColor: '#0284c7',
+    secondaryColor: '#22d3ee',
+    skyTop: '#0c4a6e',
+    skyBottom: '#7dd3fc',
+    floorColor: '#0f172a',
+    floorAccent: '#38bdf8',
+    baseHp: 2650,
+    rewardCoins: { simple: 5, regular: 8, expert: 12 },
+    mapPos: { x: 0.48, y: 0.68 },
+  },
+  {
+    id: 'cyber_queen',
+    island: 2,
+    name: 'Кибер-Королева',
+    arenaName: 'Зеркальный замок',
+    subtitle: 'Диагональные лазеры, пешки и призмовые щиты',
+    portrait: PORTRAIT_CYBER_QUEEN,
+    primaryColor: '#7c3aed',
+    secondaryColor: '#f472b6',
+    skyTop: '#1e1b4b',
+    skyBottom: '#818cf8',
+    floorColor: '#0f172a',
+    floorAccent: '#c084fc',
+    baseHp: 2850,
+    rewardCoins: { simple: 6, regular: 9, expert: 13 },
+    mapPos: { x: 0.67, y: 0.36 },
+  },
+  {
+    id: 'metal_dragon',
+    island: 2,
+    isFinal: true,
+    name: 'Металлический Дракон',
+    arenaName: 'Металлическая башня',
+    subtitle: 'Финальный босс · 3 головы, огненные кольца и шагающее пламя',
+    portrait: PORTRAIT_METAL_DRAGON,
+    primaryColor: '#dc2626',
+    secondaryColor: '#cbd5e1',
+    skyTop: '#0f172a',
+    skyBottom: '#475569',
+    floorColor: '#1e293b',
+    floorAccent: '#ef4444',
+    baseHp: 3500,
+    rewardCoins: { simple: 8, regular: 12, expert: 18 },
+    mapPos: { x: 0.83, y: 0.56 },
   },
 ];
 
 export const MAP_NODES = {
-  tutorial: { x: 0.16, y: 0.6, label: 'Обучение' },
-  shop: { x: 0.26, y: 0.34, label: 'Лавка Кролика' },
+  tutorial: { x: 0.16, y: 0.62, label: 'Обучение' },
+  shop: { x: 0.25, y: 0.34, label: 'Лавка Кролика' },
+};
+
+export const MAP_SHIPS = {
+  toIsland2: { x: 0.87, y: 0.69 },
+  toIsland1: { x: 0.14, y: 0.62 },
 };
 
 export const ACHIEVEMENTS: AchievementDef[] = [
@@ -266,11 +389,27 @@ export const ACHIEVEMENTS: AchievementDef[] = [
   },
   {
     id: 'all_regular',
-    name: 'Чемпион острова',
-    description: 'Пройди всех 4 боссов на сложности Regular.',
+    name: 'Чемпион 1 острова',
+    description: 'Пройди всех 4 боссов 1 острова на Regular — откроется корабль!',
     rewardCoins: 6,
     target: 4,
     kind: 'all_regular',
+  },
+  {
+    id: 'island2_unlocked',
+    name: 'Капитан 2 острова',
+    description: 'Открой переправу на корабле ко 2 острову.',
+    rewardCoins: 5,
+    target: 1,
+    kind: 'island2_unlock',
+  },
+  {
+    id: 'dragon_slayer',
+    name: 'Покоритель Башни',
+    description: 'Одолей финального босса — Металлического Дракона.',
+    rewardCoins: 10,
+    target: 1,
+    kind: 'metal_dragon',
   },
   {
     id: 'expert_breaker',
@@ -283,7 +422,7 @@ export const ACHIEVEMENTS: AchievementDef[] = [
   {
     id: 'all_expert',
     name: 'Легенда 2026',
-    description: 'Пройди всех 4 боссов на сложности Expert.',
+    description: 'Пройди всех боссов 1 острова на сложности Expert.',
     rewardCoins: 10,
     target: 4,
     kind: 'all_expert',
@@ -336,3 +475,12 @@ export function getBoss(id: BossId): BossDef {
 }
 
 export const BOSS_IDS: BossId[] = BOSSES.map((b) => b.id);
+export const ISLAND1_BOSS_IDS: BossId[] = BOSSES.filter((b) => b.island === 1).map((b) => b.id);
+export const ISLAND2_BOSS_IDS: BossId[] = BOSSES.filter((b) => b.island === 2).map((b) => b.id);
+
+export function isIsland2Unlocked(save: SaveData): boolean {
+  return ISLAND1_BOSS_IDS.every((id) => {
+    const r = save.bosses[id];
+    return Boolean(r && (r.regular || r.expert));
+  });
+}

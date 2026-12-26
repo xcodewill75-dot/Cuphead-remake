@@ -114,6 +114,15 @@ export default function App() {
     setSave((prev) => ({ ...prev, playerMapPos: pos }));
   }, []);
 
+  const handleSailToIsland = useCallback((island: 1 | 2) => {
+    arcadeAudio.click();
+    setSave((prev) => ({
+      ...prev,
+      currentIsland: island,
+      playerMapPos: island === 2 ? { x: 0.19, y: 0.57 } : { x: 0.80, y: 0.62 },
+    }));
+  }, []);
+
   const handleUpdateSettings = (next: GameSettings) => {
     arcadeAudio.click();
     setSave((prev) => ({ ...prev, settings: next }));
@@ -288,6 +297,7 @@ export default function App() {
           onToggleCharm={handleToggleCharm}
           onStartTutorial={startTutorial}
           onStartBoss={startBoss}
+          onSailToIsland={handleSailToIsland}
           onOpenAchievements={() => {
             arcadeAudio.click();
             setAchievementsOpen(true);

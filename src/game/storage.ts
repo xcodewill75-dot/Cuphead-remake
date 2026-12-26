@@ -1,4 +1,4 @@
-import { ACHIEVEMENTS, BOSS_IDS } from './catalog';
+import { ACHIEVEMENTS, BOSS_IDS, ISLAND1_BOSS_IDS, isIsland2Unlocked } from './catalog';
 import { BossId, BossRecord, Grade, SaveData, WeaponId } from './types';
 
 const STORAGE_KEY = 'cuphead_remake_save_v1';
@@ -26,6 +26,11 @@ export function createDefaultSave(): SaveData {
       chrono_titan: EMPTY_RECORD(),
       nitro_kraken: EMPTY_RECORD(),
       astra_sphinx: EMPTY_RECORD(),
+      neon_clown: EMPTY_RECORD(),
+      magma_golem: EMPTY_RECORD(),
+      vortex_bird: EMPTY_RECORD(),
+      cyber_queen: EMPTY_RECORD(),
+      metal_dragon: EMPTY_RECORD(),
     },
     achievements: [],
     stats: {
@@ -45,6 +50,7 @@ export function createDefaultSave(): SaveData {
       touchMode: 'auto',
       autoFire: true,
     },
+    currentIsland: 1,
     playerMapPos: { x: 0.22, y: 0.52 },
     updatedAt: Date.now(),
   };
@@ -130,6 +136,7 @@ function normalizeSave(raw: Partial<SaveData> | null | undefined): SaveData {
           : base.settings.touchMode,
       autoFire: raw.settings?.autoFire ?? base.settings.autoFire,
     },
+    currentIsland: raw.currentIsland === 2 && isIsland2Unlocked({ ...base, bosses }) ? 2 : 1,
     playerMapPos: {
       x:
         typeof raw.playerMapPos?.x === 'number'
@@ -211,12 +218,15 @@ export function getAchievementProgress(data: SaveData, achId: string): { current
   const def = ACHIEVEMENTS.find((a) => a.id === achId);
   if (!def) return { current: 0, target: 1 };
 
-  const regCount = BOSS_IDS.filter((id) => data.bosses[id].regular).length;
-  const expCount = BOSS_IDS.filter((id) => data.bosses[id].expert).length;
+  const regCount = BOSS_IDS.filter((id) => data.bosses[id]?.regular).length;
+  const i1RegCount = ISLAND1_BOSS_IDS.filter((id) => data.bosses[id]?.regular).length;
+  const expCount = BOSS_IDS.filter((id) => data.bosses[id]?.expert).length;
+  const i1ExpCount = ISLAND1_BOSS_IDS.filter((id) => data.bosses[id]?.expert).length;
   const anyCount = BOSS_IDS.filter(
-    (id) => data.bosses[id].simple || data.bosses[id].regular || data.bosses[id].expert
+    (id) => data.bosses[id]?.simple || data.bosses[id]?.regular || data.bosses[id]?.expert
   ).length;
-  const noDmgCount = BOSS_IDS.filter((id) => data.bosses[id].noDamage).length;
+  const noDmgCount = BOSS_IDS.filter((id) => data.bosses[id]?.noDamage).length;
+  const dragon = data.bosses.metal_dragon;
 
   let current = 0;
   switch (def.kind) {
@@ -230,13 +240,19 @@ export function getAchievementProgress(data: SaveData, achId: string): { current
       current = regCount;
       break;
     case 'all_regular':
-      current = regCount;
+      current = i1RegCount;
       break;
     case 'boss_expert':
       current = expCount;
       break;
     case 'all_expert':
-      current = expCount;
+      current = i1ExpCount;
+      break;
+    case 'island2_unlock':
+      current = isIsland2Unlocked(data) ? 1 : 0;
+      break;
+    case 'metal_dragon':
+      current = dragon && (dragon.simple || dragon.regular || dragon.expert) ? 1 : 0;
       break;
     case 'parries':
       current = data.stats.totalParries;
