@@ -9,8 +9,8 @@ import { arcadeAudio } from './game/audio';
 import { ACHIEVEMENTS, getCharm, getWeapon } from './game/catalog';
 import {
   createDefaultSave,
+  deleteSlotSave,
   evaluateNewAchievements,
-  hasAnySaveProgress,
   loadSave,
   persistSave,
   pickBetterGrade,
@@ -22,6 +22,7 @@ import {
   Difficulty,
   GameSettings,
   SaveData,
+  SaveSlotId,
   Screen,
   StageId,
   WeaponId,
@@ -37,7 +38,8 @@ function detectTouchDevice(): boolean {
 }
 
 export default function App() {
-  const [save, setSave] = useState<SaveData>(() => loadSave());
+  const [activeSlot, setActiveSlot] = useState<SaveSlotId>('A');
+  const [save, setSave] = useState<SaveData>(() => loadSave('A'));
   const [screen, setScreen] = useState<Screen>('title');
   const [battleStage, setBattleStage] = useState<{ stageId: StageId; difficulty: Difficulty }>({
     stageId: 'volt_diva',
@@ -55,11 +57,11 @@ export default function App() {
     return () => window.removeEventListener('resize', check);
   }, []);
 
-  // Configure audio engine & persist save automatically
+  // Configure audio engine & persist save automatically to the active slot
   useEffect(() => {
     arcadeAudio.configure(save.settings);
-    persistSave(save);
-  }, [save]);
+    persistSave(save, activeSlot);
+  }, [save, activeSlot]);
 
   // Switch music track dynamically by screen / boss
   useEffect(() => {
@@ -183,6 +185,7 @@ export default function App() {
     (raw: BattleResult): BattleResult => {
       let expertJustUnlocked = false;
       let firstTimeClear = false;
+      let actualCoins = 0;
 
       commitSaveWithAchievements((prev) => {
         const nextStats = {
@@ -196,11 +199,36 @@ export default function App() {
         };
 
         if (raw.stageId === 'tutorial') {
-          const coinsBonus = raw.won && !prev.stats.tutorialCompleted ? raw.coinsEarned : raw.won ? 1 : 0;
+          actualCoins = raw.won && !prev.stats.tutorialCompleted ? raw.coinsEarned : 0;
           firstTimeClear = raw.won && !prev.stats.tutorialCompleted;
           return {
             ...prev,
-            coins: prev.coins + coinsBonus,
+            coins: prev.coins + actualCoins,
+            stats: nextStats,
+          };
+        }
+
+        if (raw.stageId === 'run_gun') {
+          if (!raw.won) {
+            return { ...prev, stats: nextStats };
+          }
+          const collected = raw.coinsCollected ?? 0;
+          const prevCollected = prev.runGun?.coinsCollected ?? 0;
+          actualCoins = Math.max(0, collected - prevCollected);
+          firstTimeClear = !prev.runGun?.cleared;
+          return {
+            ...prev,
+            coins: prev.coins + actualCoins,
+            runGun: {
+              cleared: true,
+              pacifist: Boolean(prev.runGun?.pacifist || raw.isPacifist),
+              bestGrade: pickBetterGrade(prev.runGun?.bestGrade ?? null, raw.grade),
+              bestTime:
+                prev.runGun?.bestTime == null
+                  ? raw.timeSec
+                  : Math.min(prev.runGun.bestTime, raw.timeSec),
+              coinsCollected: Math.max(prevCollected, collected),
+            },
             stats: nextStats,
           };
         }
@@ -213,6 +241,9 @@ export default function App() {
 
         firstTimeClear = !oldRec[raw.difficulty];
         expertJustUnlocked = raw.difficulty === 'regular' && !oldRec.regular;
+
+        // First-clear-only rewards: max 2 coins on Expert, 0 on Simple/Regular or repeats
+        actualCoins = firstTimeClear && raw.difficulty === 'expert' ? Math.min(2, raw.coinsEarned) : 0;
 
         const updatedRec = {
           simple: oldRec.simple || raw.difficulty === 'simple',
@@ -228,13 +259,13 @@ export default function App() {
 
         return {
           ...prev,
-          coins: prev.coins + raw.coinsEarned,
+          coins: prev.coins + actualCoins,
           bosses: { ...prev.bosses, [bossId]: updatedRec },
           stats: nextStats,
         };
       });
 
-      return { ...raw, firstTimeClear, expertJustUnlocked };
+      return { ...raw, coinsEarned: actualCoins, firstTimeClear, expertJustUnlocked };
     },
     [commitSaveWithAchievements]
   );
@@ -260,27 +291,37 @@ export default function App() {
     setScreen('battle');
   };
 
+  const startRunGun = () => {
+    arcadeAudio.click();
+    setBattleStage({ stageId: 'run_gun', difficulty: 'regular' });
+    setBattleNonce((n) => n + 1);
+    setScreen('battle');
+  };
+
   return (
     <main className="relative h-[100dvh] w-full overflow-hidden">
       {screen === 'title' && (
         <TitleScreen
-          hasProgress={hasAnySaveProgress(save)}
-          coins={save.coins}
-          unlockedAchievements={save.achievements.length}
-          totalAchievements={ACHIEVEMENTS.length}
-          onPlay={() => {
+          onSelectSlot={(slot, data) => {
+            arcadeAudio.unlock();
             arcadeAudio.click();
+            setActiveSlot(slot);
+            setSave(data);
             setScreen('overworld');
           }}
-          onTutorial={startTutorial}
-          onOpenAchievements={() => {
+          onDeleteSlot={(slot) => {
             arcadeAudio.click();
-            setAchievementsOpen(true);
+            deleteSlotSave(slot);
+            if (slot === activeSlot) {
+              setSave(createDefaultSave());
+            }
           }}
           onOpenSettings={() => {
+            arcadeAudio.unlock();
             arcadeAudio.click();
             setSettingsOpen(true);
           }}
+          onUnlockAudio={() => arcadeAudio.unlock()}
         />
       )}
 
@@ -296,6 +337,7 @@ export default function App() {
           onEquipWeapon={handleEquipWeapon}
           onToggleCharm={handleToggleCharm}
           onStartTutorial={startTutorial}
+          onStartRunGun={startRunGun}
           onStartBoss={startBoss}
           onSailToIsland={handleSailToIsland}
           onOpenAchievements={() => {

@@ -12,9 +12,12 @@ export type BossId =
   | 'magma_golem'
   | 'vortex_bird'
   | 'cyber_queen'
-  | 'metal_dragon';
+  | 'metal_dragon'
+  | 'veggie_gang';
 
-export type StageId = 'tutorial' | BossId;
+export type SaveSlotId = 'A' | 'B' | 'K';
+
+export type StageId = 'tutorial' | 'run_gun' | BossId;
 
 export type WeaponId =
   | 'peashooter'
@@ -35,7 +38,7 @@ export type GraphicsQuality = 'low' | 'medium' | 'high';
 
 export type TouchMode = 'auto' | 'on' | 'off';
 
-export type Grade = 'S' | 'A+' | 'A' | 'B' | 'C';
+export type Grade = 'P' | 'S' | 'A+' | 'A' | 'B' | 'C';
 
 export interface WeaponDef {
   id: WeaponId;
@@ -128,6 +131,14 @@ export interface SaveStats {
   tutorialCompleted: boolean;
 }
 
+export interface RunGunRecord {
+  cleared: boolean;
+  pacifist: boolean;
+  bestGrade: Grade | null;
+  bestTime: number | null;
+  coinsCollected: number;
+}
+
 export interface SaveData {
   version: number;
   coins: number;
@@ -137,6 +148,7 @@ export interface SaveData {
   ownedCharms: CharmId[];
   equippedCharm: CharmId | null;
   bosses: Record<BossId, BossRecord>;
+  runGun: RunGunRecord;
   achievements: string[];
   stats: SaveStats;
   settings: GameSettings;
@@ -171,6 +183,10 @@ export interface BattleResult {
   coinsEarned: number;
   firstTimeClear: boolean;
   expertJustUnlocked: boolean;
+  enemiesKilled?: number;
+  enemiesHit?: number;
+  coinsCollected?: number;
+  isPacifist?: boolean;
 }
 
 export interface BattleHudSnapshot {
@@ -193,4 +209,7 @@ export interface BattleHudSnapshot {
   tutorialProgress?: string;
   chargeRatio?: number;
   statusBanner?: string;
+  runGunProgress?: number; // 0..100
+  runGunCoins?: number;
+  pacifistIntact?: boolean;
 }

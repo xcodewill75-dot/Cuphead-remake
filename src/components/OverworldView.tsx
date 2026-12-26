@@ -5,6 +5,7 @@ import {
   Backpack,
   Coins,
   Crown,
+  Flag,
   Home,
   Lock,
   Plane,
@@ -15,7 +16,7 @@ import {
   Target,
   X,
 } from 'lucide-react';
-import { BOSSES, DIFFICULTY_META, getBoss, getWeapon } from '../game/catalog';
+import { BOSSES, DIFFICULTY_META, computeCompletionPercent, getBoss, getWeapon } from '../game/catalog';
 import { MapNode, OverworldEngine } from '../game/mapEngine';
 import { isExpertUnlocked } from '../game/storage';
 import { BossId, CharmId, Difficulty, SaveData, WeaponId } from '../game/types';
@@ -30,6 +31,7 @@ interface OverworldViewProps {
   onEquipWeapon: (id: WeaponId, slot: 'primary' | 'secondary') => void;
   onToggleCharm: (id: CharmId) => void;
   onStartTutorial: () => void;
+  onStartRunGun: () => void;
   onStartBoss: (bossId: BossId, difficulty: Difficulty) => void;
   onSailToIsland: (island: 1 | 2) => void;
   onOpenAchievements: () => void;
@@ -45,6 +47,7 @@ export const OverworldView: React.FC<OverworldViewProps> = ({
   onEquipWeapon,
   onToggleCharm,
   onStartTutorial,
+  onStartRunGun,
   onStartBoss,
   onSailToIsland,
   onOpenAchievements,
@@ -125,6 +128,8 @@ export const OverworldView: React.FC<OverworldViewProps> = ({
   const openNode = (node: MapNode) => {
     if (node.kind === 'tutorial') {
       onStartTutorial();
+    } else if (node.kind === 'run_gun') {
+      onStartRunGun();
     } else if (node.kind === 'shop') {
       onOpenShop();
     } else if (node.kind === 'ship') {
@@ -266,6 +271,8 @@ export const OverworldView: React.FC<OverworldViewProps> = ({
 
       {/* Progress readout on desktop bottom-left */}
       <div className="pointer-events-none fixed bottom-4 left-4 z-10 hidden md:flex items-center gap-3 rounded-xl border-[2.5px] border-[#0e1117] bg-white/90 px-3.5 py-2 text-xs font-bold text-[#0e1117] shadow-[0_3px_0_#0e1117]">
+        <span className="font-mono-num text-purple-700 font-black">{computeCompletionPercent(save)}%</span>
+        <span aria-hidden="true" className="text-slate-300">·</span>
         <span>Остров {save.currentIsland}</span>
         <span aria-hidden="true" className="text-slate-300">·</span>
         <span>Regular</span>
@@ -303,6 +310,8 @@ export const OverworldView: React.FC<OverworldViewProps> = ({
           >
             {nearbyNode.kind === 'tutorial' ? (
               <Target className="h-5 w-5" />
+            ) : nearbyNode.kind === 'run_gun' ? (
+              <Flag className="h-5 w-5" />
             ) : nearbyNode.kind === 'shop' ? (
               <ShoppingBag className="h-5 w-5" />
             ) : nearbyNode.kind === 'ship' ? (
@@ -425,7 +434,9 @@ export const OverworldView: React.FC<OverworldViewProps> = ({
                           ? 'Нужен Regular'
                           : cleared
                             ? 'Пройдено ✓'
-                            : `+${selectedBoss.rewardCoins[d]} мон.`}
+                            : selectedBoss.rewardCoins[d] > 0
+                              ? `+${selectedBoss.rewardCoins[d]} мон.`
+                              : 'Без монет'}
                       </span>
                     </button>
                   );

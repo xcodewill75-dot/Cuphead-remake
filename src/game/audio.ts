@@ -15,6 +15,8 @@ type MusicTrack =
   | 'vortex_bird'
   | 'cyber_queen'
   | 'metal_dragon'
+  | 'veggie_gang'
+  | 'run_gun'
   | 'tutorial';
 
 const audioPath = (p: string) => `${import.meta.env.BASE_URL}${p.replace(/^\//, '')}`;
@@ -24,6 +26,7 @@ const TRACK_URLS: Record<Exclude<MusicTrack, 'none'>, string> = {
   overworld: audioPath('assets/aistudio/06_-inkwell-isle-one_a68f30f5.mp3'),
   shop: audioPath('assets/aistudio/cuphead_35._Kristofer_Maddigan_-_Porkrinds_Shop_de38d188.mp3'),
   tutorial: audioPath('assets/aistudio/06_-inkwell-isle-one_a68f30f5.mp3'),
+  run_gun: audioPath('assets/aistudio/06_-inkwell-isle-one_a68f30f5.mp3'),
   volt_diva: audioPath('assets/aistudio/07_-botanic-panic_6e53565f.mp3'),
   chrono_titan: audioPath('assets/aistudio/07_-botanic-panic_6e53565f.mp3'),
   nitro_kraken: audioPath('assets/aistudio/07_-botanic-panic_6e53565f.mp3'),
@@ -34,6 +37,7 @@ const TRACK_URLS: Record<Exclude<MusicTrack, 'none'>, string> = {
   vortex_bird: audioPath('assets/aistudio/07_-botanic-panic_6e53565f.mp3'),
   cyber_queen: audioPath('assets/aistudio/07_-botanic-panic_6e53565f.mp3'),
   metal_dragon: audioPath('assets/aistudio/07_-botanic-panic_6e53565f.mp3'),
+  veggie_gang: audioPath('assets/aistudio/07_-botanic-panic_6e53565f.mp3'),
 };
 
 const KNOCKOUT_URL = audioPath('assets/aistudio/cuphead-a-knockout-sound_47eb20ae.mp3');

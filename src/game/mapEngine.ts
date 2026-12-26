@@ -2,14 +2,15 @@ import { BOSSES, ISLAND1_BOSS_IDS, MAP_NODES, MAP_SHIPS, isIsland2Unlocked } fro
 import { BossId, GraphicsQuality, SaveData } from './types';
 
 export interface MapNode {
-  id: 'tutorial' | 'shop' | 'ship' | BossId;
+  id: 'tutorial' | 'shop' | 'run_gun' | 'ship' | BossId;
   x: number; // normalized 0..1
   y: number;
   label: string;
   sublabel: string;
-  kind: 'tutorial' | 'shop' | 'boss' | 'ship';
+  kind: 'tutorial' | 'shop' | 'run_gun' | 'boss' | 'ship';
   color: string;
   cleared?: boolean;
+  pacifist?: boolean;
   regularCleared?: boolean;
   expertCleared?: boolean;
   portrait?: string;
@@ -175,6 +176,21 @@ export class OverworldEngine {
           sublabel: 'Оружие и талисманы',
           kind: 'shop',
           color: '#f97316',
+        },
+        {
+          id: 'run_gun',
+          x: MAP_NODES.runGun.x,
+          y: MAP_NODES.runGun.y,
+          label: 'Run & Gun',
+          sublabel: this.save.runGun?.pacifist
+            ? 'Пацифист: P ✓'
+            : this.save.runGun?.cleared
+              ? 'Пройди без урона врагам → P'
+              : 'Беги до финиша · 5 монет',
+          kind: 'run_gun',
+          color: '#a855f7',
+          cleared: this.save.runGun?.cleared,
+          pacifist: this.save.runGun?.pacifist,
         }
       );
     }
@@ -398,6 +414,11 @@ export class OverworldEngine {
       ctx.beginPath();
       ctx.ellipse(0.67 * WORLD_W, 0.36 * WORLD_H, 102, 62, 0, 0, Math.PI * 2);
       ctx.fill();
+      // Sunny vegetable farm patch for Овощебаза
+      ctx.fillStyle = '#4d7c0f';
+      ctx.beginPath();
+      ctx.ellipse(0.30 * WORLD_W, 0.68 * WORLD_H, 86, 46, 0, 0, Math.PI * 2);
+      ctx.fill();
 
       // Iconic Riveted Metallic Tower silhouette rising behind the Final Boss!
       ctx.save();
@@ -440,7 +461,9 @@ export class OverworldEngine {
     const nodes = this.getNodes();
     const pairs: Array<[number, number]> = isIsland2
       ? [
-          [5, 0], // return ship - clown
+          [6, 0], // return ship - clown
+          [6, 5], // return ship - veggie_gang
+          [5, 2], // veggie_gang - bird
           [0, 1], // clown - magma
           [0, 2], // clown - bird
           [1, 3], // magma - queen
@@ -450,15 +473,16 @@ export class OverworldEngine {
         ]
       : [
           [0, 1], // tutorial - shop
-          [0, 2], // tutorial - volt
-          [1, 2], // shop - volt
-          [0, 6], // tutorial - sky_baron
-          [6, 4], // sky_baron - kraken
-          [2, 3], // volt - chrono
-          [2, 4], // volt - kraken
-          [3, 5], // chrono - astra
-          [4, 5], // kraken - astra
-          [5, 7], // astra - ship
+          [0, 2], // tutorial - run_gun
+          [0, 3], // tutorial - volt
+          [1, 3], // shop - volt
+          [2, 7], // run_gun - sky_baron
+          [7, 5], // sky_baron - kraken
+          [3, 4], // volt - chrono
+          [3, 5], // volt - kraken
+          [4, 6], // chrono - astra
+          [5, 6], // kraken - astra
+          [6, 8], // astra - ship
         ];
     ctx.strokeStyle = isIsland2 ? '#94a3b8' : '#ffffff';
     ctx.lineWidth = 22;
@@ -564,7 +588,7 @@ export class OverworldEngine {
         ctx.font = '800 22px "Unbounded", sans-serif';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
-        ctx.fillText(n.kind === 'shop' ? '₽' : '★', 0, 2);
+        ctx.fillText(n.kind === 'shop' ? '₽' : n.kind === 'run_gun' ? '»' : '★', 0, 2);
       }
 
       // Sky plane boss cloud halo & wings
@@ -613,7 +637,20 @@ export class OverworldEngine {
       }
 
       // Completion crowns
-      if (n.expertCleared) {
+      if (n.pacifist) {
+        ctx.fillStyle = '#a855f7';
+        ctx.strokeStyle = INK;
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.arc(baseR * 0.72, -baseR * 0.72, 13, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = '#fef08a';
+        ctx.font = '900 13px "Rubik", sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('P', baseR * 0.72, -baseR * 0.70);
+      } else if (n.expertCleared) {
         ctx.fillStyle = '#facc15';
         ctx.strokeStyle = INK;
         ctx.lineWidth = 3;

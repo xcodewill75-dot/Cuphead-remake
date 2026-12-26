@@ -38,6 +38,10 @@ const PORTRAIT_SKY_BARON = svgUri(
   `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 240"><defs><linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#0284c7"/><stop offset="1" stop-color="#bae6fd"/></linearGradient></defs><rect width="240" height="240" fill="url(#bg)"/><path d="M22 112 L218 112" stroke="#f8fafc" stroke-width="18" stroke-linecap="round" opacity="0.6"/><ellipse cx="122" cy="134" rx="74" ry="44" fill="#dc2626" stroke="#0e1117" stroke-width="10"/><rect x="38" y="88" width="166" height="22" rx="10" fill="#991b1b" stroke="#0e1117" stroke-width="8"/><circle cx="118" cy="116" r="24" fill="#facc15" stroke="#0e1117" stroke-width="8"/><rect x="94" y="102" width="48" height="22" rx="9" fill="#0f172a" stroke="#0e1117" stroke-width="5"/><circle cx="108" cy="113" r="6" fill="#38bdf8"/><circle cx="128" cy="113" r="6" fill="#38bdf8"/><line x1="184" y1="90" x2="184" y2="178" stroke="#f8fafc" stroke-width="10" stroke-linecap="round"/></svg>`
 );
 
+const PORTRAIT_VEGGIE_GANG = svgUri(
+  `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 240"><defs><linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#38bdf8"/><stop offset="0.65" stop-color="#86efac"/><stop offset="1" stop-color="#78350f"/></linearGradient></defs><rect width="240" height="240" fill="url(#bg)"/><ellipse cx="120" cy="200" rx="110" ry="34" fill="#92400e" stroke="#0e1117" stroke-width="8"/><path d="M168 92 C164 44 210 44 204 140 L186 206 L160 200 Z" fill="#f97316" stroke="#0e1117" stroke-width="8"/><circle cx="72" cy="148" r="46" fill="#fef3c7" stroke="#0e1117" stroke-width="8"/><circle cx="72" cy="152" r="11" fill="#a855f7" stroke="#0e1117" stroke-width="5"/><ellipse cx="122" cy="128" rx="46" ry="62" fill="#d97706" stroke="#0e1117" stroke-width="9"/><path d="M98 110 L118 122 L98 126 Z" fill="#0e1117"/><path d="M148 110 L128 122 L148 126 Z" fill="#0e1117"/><ellipse cx="104" cy="126" rx="10" ry="12" fill="#fff" stroke="#0e1117" stroke-width="4"/><ellipse cx="140" cy="126" rx="10" ry="12" fill="#fff" stroke="#0e1117" stroke-width="4"/><circle cx="106" cy="127" r="4" fill="#0e1117"/><circle cx="138" cy="127" r="4" fill="#0e1117"/><rect x="102" y="150" width="40" height="16" rx="6" fill="#fff" stroke="#0e1117" stroke-width="5"/></svg>`
+);
+
 export const ASSETS = {
   titleBg: assetPath('src/assets/images/hero_title_bg_1798240560748.jpg'),
   shopKeeper: assetPath('src/assets/images/shop_keeper_portrait_1798240562536.jpg'),
@@ -45,6 +49,7 @@ export const ASSETS = {
   chronoPortrait: assetPath('src/assets/images/boss_chrono_portrait_1798240561297.jpg'),
   krakenPortrait: assetPath('src/assets/images/boss_kraken_portrait_1798240562176.jpg'),
   astraPortrait: assetPath('src/assets/images/boss_astra_portrait_1798240561980.jpg'),
+  veggieBg: assetPath('assets/aistudio/IMG_1960_92dde12b.webp'),
 };
 
 export const DIFFICULTY_META: Record<
@@ -220,8 +225,8 @@ export const BOSSES: BossDef[] = [
     skyBottom: '#fb923c',
     floorColor: '#1e293b',
     floorAccent: '#22d3ee',
-    baseHp: 1550,
-    rewardCoins: { simple: 3, regular: 5, expert: 7 },
+    baseHp: 6800,
+    rewardCoins: { simple: 0, regular: 0, expert: 2 },
     mapPos: { x: 0.4, y: 0.36 },
   },
   {
@@ -237,8 +242,8 @@ export const BOSSES: BossDef[] = [
     skyBottom: '#f59e0b',
     floorColor: '#334155',
     floorAccent: '#fbbf24',
-    baseHp: 1820,
-    rewardCoins: { simple: 3, regular: 6, expert: 8 },
+    baseHp: 7600,
+    rewardCoins: { simple: 0, regular: 0, expert: 2 },
     mapPos: { x: 0.59, y: 0.28 },
   },
   {
@@ -254,8 +259,8 @@ export const BOSSES: BossDef[] = [
     skyBottom: '#67e8f9',
     floorColor: '#0f172a',
     floorAccent: '#2dd4bf',
-    baseHp: 2050,
-    rewardCoins: { simple: 4, regular: 6, expert: 9 },
+    baseHp: 8200,
+    rewardCoins: { simple: 0, regular: 0, expert: 2 },
     mapPos: { x: 0.55, y: 0.67 },
   },
   {
@@ -271,8 +276,8 @@ export const BOSSES: BossDef[] = [
     skyBottom: '#3b82f6',
     floorColor: '#1e1b4b',
     floorAccent: '#facc15',
-    baseHp: 2350,
-    rewardCoins: { simple: 5, regular: 8, expert: 12 },
+    baseHp: 9000,
+    rewardCoins: { simple: 0, regular: 0, expert: 2 },
     mapPos: { x: 0.74, y: 0.44 },
   },
   {
@@ -289,9 +294,9 @@ export const BOSSES: BossDef[] = [
     skyBottom: '#bae6fd',
     floorColor: '#e0f2fe',
     floorAccent: '#facc15',
-    baseHp: 1900,
-    rewardCoins: { simple: 4, regular: 6, expert: 9 },
-    mapPos: { x: 0.34, y: 0.69 },
+    baseHp: 7800,
+    rewardCoins: { simple: 0, regular: 0, expert: 2 },
+    mapPos: { x: 0.36, y: 0.70 },
   },
 
   // ── Island 2 ──────────────────────────────────────────
@@ -308,8 +313,8 @@ export const BOSSES: BossDef[] = [
     skyBottom: '#f472b6',
     floorColor: '#1e1b4b',
     floorAccent: '#facc15',
-    baseHp: 2150,
-    rewardCoins: { simple: 4, regular: 7, expert: 10 },
+    baseHp: 8800,
+    rewardCoins: { simple: 0, regular: 0, expert: 2 },
     mapPos: { x: 0.28, y: 0.36 },
   },
   {
@@ -325,8 +330,8 @@ export const BOSSES: BossDef[] = [
     skyBottom: '#f97316',
     floorColor: '#1c1917',
     floorAccent: '#fb923c',
-    baseHp: 2450,
-    rewardCoins: { simple: 5, regular: 8, expert: 11 },
+    baseHp: 9600,
+    rewardCoins: { simple: 0, regular: 0, expert: 2 },
     mapPos: { x: 0.46, y: 0.27 },
   },
   {
@@ -342,8 +347,8 @@ export const BOSSES: BossDef[] = [
     skyBottom: '#7dd3fc',
     floorColor: '#0f172a',
     floorAccent: '#38bdf8',
-    baseHp: 2650,
-    rewardCoins: { simple: 5, regular: 8, expert: 12 },
+    baseHp: 10200,
+    rewardCoins: { simple: 0, regular: 0, expert: 2 },
     mapPos: { x: 0.48, y: 0.68 },
   },
   {
@@ -359,8 +364,8 @@ export const BOSSES: BossDef[] = [
     skyBottom: '#818cf8',
     floorColor: '#0f172a',
     floorAccent: '#c084fc',
-    baseHp: 2850,
-    rewardCoins: { simple: 6, regular: 9, expert: 13 },
+    baseHp: 10800,
+    rewardCoins: { simple: 0, regular: 0, expert: 2 },
     mapPos: { x: 0.67, y: 0.36 },
   },
   {
@@ -369,7 +374,7 @@ export const BOSSES: BossDef[] = [
     isFinal: true,
     name: 'Металлический Дракон',
     arenaName: 'Металлическая башня',
-    subtitle: 'Финальный босс · 3 головы, огненные кольца и шагающее пламя',
+    subtitle: 'Финальный босс · Лава, язык-мост, мини-роботы и 3 головы',
     portrait: PORTRAIT_METAL_DRAGON,
     primaryColor: '#dc2626',
     secondaryColor: '#cbd5e1',
@@ -377,15 +382,33 @@ export const BOSSES: BossDef[] = [
     skyBottom: '#475569',
     floorColor: '#1e293b',
     floorAccent: '#ef4444',
-    baseHp: 3500,
-    rewardCoins: { simple: 8, regular: 12, expert: 18 },
+    baseHp: 12000,
+    rewardCoins: { simple: 0, regular: 0, expert: 2 },
     mapPos: { x: 0.83, y: 0.56 },
+  },
+  {
+    id: 'veggie_gang',
+    island: 2,
+    name: 'Овощебаза',
+    arenaName: 'Солнечный огород',
+    subtitle: '3 босса подряд: Картошка, плачущий Лук и Морковка с 3-м глазом',
+    portrait: PORTRAIT_VEGGIE_GANG,
+    primaryColor: '#16a34a',
+    secondaryColor: '#f97316',
+    skyTop: '#7dd3fc',
+    skyBottom: '#dcfce7',
+    floorColor: '#78350f',
+    floorAccent: '#65a30d',
+    baseHp: 9200,
+    rewardCoins: { simple: 0, regular: 0, expert: 2 },
+    mapPos: { x: 0.30, y: 0.68 },
   },
 ];
 
 export const MAP_NODES = {
-  tutorial: { x: 0.16, y: 0.62, label: 'Обучение' },
-  shop: { x: 0.25, y: 0.34, label: 'Лавка Кролика' },
+  tutorial: { x: 0.14, y: 0.56, label: 'Обучение' },
+  shop: { x: 0.25, y: 0.32, label: 'Лавка Кролика' },
+  runGun: { x: 0.22, y: 0.72, label: 'Run & Gun' },
 };
 
 export const MAP_SHIPS = {
@@ -514,4 +537,30 @@ export function isIsland2Unlocked(save: SaveData): boolean {
     const r = save.bosses[id];
     return Boolean(r && (r.regular || r.expert));
   });
+}
+
+/**
+ * Completion percentage matching user's exact specification:
+ * - Clearing all bosses on Island 1 on Regular = 50%
+ * - Clearing all bosses on Island 1 on Expert  = 100%
+ * - Clearing entire game (both islands) on Regular = 100%
+ * - Clearing entire game (both islands) on Expert  = 200%
+ */
+export function computeCompletionPercent(save: SaveData): number {
+  const i1All = BOSSES.filter((b) => b.island === 1);
+  const i2All = BOSSES.filter((b) => b.island === 2);
+
+  const calcIsland = (list: BossDef[]): number => {
+    if (list.length === 0) return 0;
+    let score = 0;
+    for (const b of list) {
+      const r = save.bosses[b.id];
+      if (!r) continue;
+      if (r.regular || r.expert) score += 50 / list.length;
+      if (r.expert) score += 50 / list.length;
+    }
+    return score;
+  };
+
+  return Math.min(200, Math.round(calcIsland(i1All) + calcIsland(i2All)));
 }

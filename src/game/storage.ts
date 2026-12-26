@@ -1,7 +1,18 @@
 import { ACHIEVEMENTS, BOSS_IDS, ISLAND1_BOSS_IDS, isIsland2Unlocked } from './catalog';
-import { BossId, BossRecord, Grade, SaveData, WeaponId } from './types';
+import { BossId, BossRecord, Grade, RunGunRecord, SaveData, SaveSlotId, WeaponId } from './types';
 
-const STORAGE_KEY = 'cuphead_remake_save_v1';
+const LEGACY_STORAGE_KEY = 'cuphead_remake_save_v1';
+const SLOT_KEYS: Record<SaveSlotId, string> = {
+  A: 'cuphead_remake_slot_A_v2',
+  B: 'cuphead_remake_slot_B_v2',
+  K: 'cuphead_remake_slot_K_v2',
+};
+
+export const SAVE_SLOTS: Array<{ id: SaveSlotId; label: string }> = [
+  { id: 'A', label: 'Сохранение А' },
+  { id: 'B', label: 'Сохранение Б' },
+  { id: 'K', label: 'Сохранение К' },
+];
 
 const EMPTY_RECORD = (): BossRecord => ({
   simple: false,
@@ -12,9 +23,17 @@ const EMPTY_RECORD = (): BossRecord => ({
   noDamage: false,
 });
 
+const EMPTY_RUN_GUN = (): RunGunRecord => ({
+  cleared: false,
+  pacifist: false,
+  bestGrade: null,
+  bestTime: null,
+  coinsCollected: 0,
+});
+
 export function createDefaultSave(): SaveData {
   return {
-    version: 1,
+    version: 2,
     coins: 4, // Starter coins so player can sample the shop early
     ownedWeapons: ['peashooter'],
     equippedPrimary: 'peashooter',
@@ -32,7 +51,9 @@ export function createDefaultSave(): SaveData {
       vortex_bird: EMPTY_RECORD(),
       cyber_queen: EMPTY_RECORD(),
       metal_dragon: EMPTY_RECORD(),
+      veggie_gang: EMPTY_RECORD(),
     },
+    runGun: EMPTY_RUN_GUN(),
     achievements: [],
     stats: {
       totalParries: 0,
@@ -101,7 +122,7 @@ function normalizeSave(raw: Partial<SaveData> | null | undefined): SaveData {
       : null;
 
   return {
-    version: 1,
+    version: 2,
     coins: typeof raw.coins === 'number' && Number.isFinite(raw.coins) ? Math.max(0, Math.floor(raw.coins)) : base.coins,
     ownedWeapons,
     equippedPrimary,
@@ -109,6 +130,13 @@ function normalizeSave(raw: Partial<SaveData> | null | undefined): SaveData {
     ownedCharms,
     equippedCharm,
     bosses,
+    runGun: {
+      cleared: Boolean(raw.runGun?.cleared),
+      pacifist: Boolean(raw.runGun?.pacifist),
+      bestGrade: (raw.runGun?.bestGrade as Grade | null) ?? null,
+      bestTime: typeof raw.runGun?.bestTime === 'number' ? raw.runGun.bestTime : null,
+      coinsCollected: Math.max(0, Math.floor(raw.runGun?.coinsCollected ?? 0)),
+    },
     achievements: Array.isArray(raw.achievements) ? Array.from(new Set(raw.achievements)) : [],
     stats: {
       totalParries: Math.max(0, Math.floor(raw.stats?.totalParries ?? 0)),
@@ -156,23 +184,61 @@ function clamp01(v: number): number {
   return Math.max(0, Math.min(1, Number.isFinite(v) ? v : 0.5));
 }
 
-export function loadSave(): SaveData {
+export function loadSave(slot: SaveSlotId = 'A'): SaveData {
   try {
-    const raw = window.localStorage.getItem(STORAGE_KEY);
-    if (!raw) return createDefaultSave();
-    const parsed = JSON.parse(raw) as Partial<SaveData>;
-    return normalizeSave(parsed);
+    const key = SLOT_KEYS[slot];
+    const raw = window.localStorage.getItem(key);
+    if (raw) {
+      return normalizeSave(JSON.parse(raw) as Partial<SaveData>);
+    }
+    // Migrate legacy single-slot save into Slot A once
+    if (slot === 'A') {
+      const legacy = window.localStorage.getItem(LEGACY_STORAGE_KEY);
+      if (legacy) {
+        const migrated = normalizeSave(JSON.parse(legacy) as Partial<SaveData>);
+        window.localStorage.setItem(key, JSON.stringify(migrated));
+        return migrated;
+      }
+    }
+    return createDefaultSave();
   } catch {
     return createDefaultSave();
   }
 }
 
-export function persistSave(data: SaveData): void {
+export function hasSlotData(slot: SaveSlotId): boolean {
+  try {
+    const raw = window.localStorage.getItem(SLOT_KEYS[slot]);
+    if (raw) {
+      return hasAnySaveProgress(normalizeSave(JSON.parse(raw) as Partial<SaveData>));
+    }
+    if (slot === 'A') {
+      const legacy = window.localStorage.getItem(LEGACY_STORAGE_KEY);
+      if (legacy) return hasAnySaveProgress(normalizeSave(JSON.parse(legacy) as Partial<SaveData>));
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+export function persistSave(data: SaveData, slot: SaveSlotId = 'A'): void {
   try {
     const next = { ...data, updatedAt: Date.now() };
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+    window.localStorage.setItem(SLOT_KEYS[slot], JSON.stringify(next));
   } catch {
     // Ignore storage quota errors silently
+  }
+}
+
+export function deleteSlotSave(slot: SaveSlotId): void {
+  try {
+    window.localStorage.removeItem(SLOT_KEYS[slot]);
+    if (slot === 'A') {
+      window.localStorage.removeItem(LEGACY_STORAGE_KEY);
+    }
+  } catch {
+    // Ignore storage errors
   }
 }
 
@@ -206,6 +272,7 @@ export function importSaveCode(code: string): SaveData | null {
 
 export function hasAnySaveProgress(data: SaveData): boolean {
   if (data.stats.tutorialCompleted) return true;
+  if (data.runGun?.cleared) return true;
   if (data.stats.totalWins > 0) return true;
   if (data.ownedWeapons.length > 1) return true;
   if (data.ownedCharms.length > 0) return true;
@@ -301,6 +368,7 @@ const GRADE_RANK: Record<Grade, number> = {
   A: 3,
   'A+': 4,
   S: 5,
+  P: 6,
 };
 
 export function pickBetterGrade(a: Grade | null, b: Grade): Grade {

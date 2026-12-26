@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import { arcadeAudio } from '../game/audio';
 import { BattleEngine } from '../game/battleEngine';
+import { RunGunEngine } from '../game/runGunEngine';
 import { DIFFICULTY_META, getWeapon } from '../game/catalog';
 import {
   BattleHudSnapshot,
@@ -27,6 +28,7 @@ import { TouchControls } from './TouchControls';
 const ROULETTE_GRADES: Grade[] = ['C', 'B', 'A', 'A+', 'S'];
 
 function gradeStyle(g: Grade): string {
+  if (g === 'P') return 'bg-gradient-to-br from-purple-500 via-fuchsia-500 to-amber-300 text-white';
   if (g === 'S') return 'bg-gradient-to-br from-amber-300 via-yellow-400 to-orange-400 text-[#0e1117]';
   if (g === 'A+' || g === 'A') return 'bg-emerald-400 text-[#0e1117]';
   if (g === 'B') return 'bg-sky-400 text-[#0e1117]';
@@ -55,7 +57,7 @@ export const BattleView: React.FC<BattleViewProps> = ({
   onOpenSettings,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const engineRef = useRef<BattleEngine | null>(null);
+  const engineRef = useRef<BattleEngine | RunGunEngine | null>(null);
   const [paused, setPaused] = useState(false);
   const [result, setResult] = useState<BattleResult | null>(null);
   const [displayedGrade, setDisplayedGrade] = useState<Grade>('C');
@@ -129,7 +131,7 @@ export const BattleView: React.FC<BattleViewProps> = ({
     setResult(null);
     arcadeAudio.restartTrack();
 
-    const engine = new BattleEngine(canvas, {
+    const engineOpts = {
       stageId,
       difficulty,
       primaryWeapon: save.equippedPrimary,
@@ -137,12 +139,16 @@ export const BattleView: React.FC<BattleViewProps> = ({
       equippedCharm: save.equippedCharm,
       graphics: save.settings.graphics,
       autoFire: save.settings.autoFire,
-      onHudUpdate: (snap) => setHud(snap),
-      onFinish: (rawRes) => {
+      onHudUpdate: (snap: BattleHudSnapshot) => setHud(snap),
+      onFinish: (rawRes: BattleResult) => {
         const enriched = onFinish(rawRes);
         setResult(enriched);
       },
-    });
+    };
+    const engine: BattleEngine | RunGunEngine =
+      stageId === 'run_gun'
+        ? new RunGunEngine(canvas, engineOpts)
+        : new BattleEngine(canvas, engineOpts);
     engineRef.current = engine;
     engine.start();
 
@@ -243,7 +249,9 @@ export const BattleView: React.FC<BattleViewProps> = ({
         arcadeAudio.achievement();
         return;
       }
-      setDisplayedGrade(ROULETTE_GRADES[step % ROULETTE_GRADES.length]);
+      const pool: Grade[] =
+        result.grade === 'P' ? [...ROULETTE_GRADES, 'P'] : ROULETTE_GRADES;
+      setDisplayedGrade(pool[step % pool.length]);
       if (step % 2 === 0) arcadeAudio.click();
       step += 1;
       // Smoothly decelerate near the end
@@ -335,6 +343,25 @@ export const BattleView: React.FC<BattleViewProps> = ({
               </div>
               <div className="text-xs sm:text-sm font-bold text-[#0e1117]">
                 {hud.tutorialText ?? 'Двигайся влево или вправо'}
+              </div>
+            </div>
+          ) : stageId === 'run_gun' ? (
+            <div className="ink-panel-sm mx-auto w-full rounded-xl bg-white/95 px-3 py-1.5">
+              <div className="mb-1 flex items-center justify-between text-xs font-extrabold text-[#0e1117]">
+                <span className="truncate">Run & Gun · Монет: {hud.runGunCoins ?? 0}/5</span>
+                <span
+                  className={`font-mono-num text-[11px] whitespace-nowrap ${
+                    hud.pacifistIntact ? 'text-purple-700' : 'text-slate-500'
+                  }`}
+                >
+                  {hud.pacifistIntact ? 'Пацифист: P' : 'Обычный'}
+                </span>
+              </div>
+              <div className="relative h-3 w-full overflow-hidden rounded-full border-2 border-[#0e1117] bg-slate-200">
+                <div
+                  className="h-full bg-gradient-to-r from-emerald-500 to-purple-500 transition-[width] duration-75"
+                  style={{ width: `${Math.max(0, Math.min(100, hud.runGunProgress ?? 0))}%` }}
+                />
               </div>
             </div>
           ) : (
@@ -552,16 +579,33 @@ export const BattleView: React.FC<BattleViewProps> = ({
             </div>
 
             {result.won ? (
-              <div
-                className="animate-stat-reveal flex items-center justify-center gap-2 text-sm sm:text-base font-extrabold text-amber-600"
-                style={{ animationDelay: '520ms' }}
-              >
-                <Coins className="h-5 w-5" />
-                <span className="font-mono-num">+{result.coinsEarned} монет</span>
+              <div className="space-y-1">
+                {result.isPacifist && (
+                  <div className="animate-stat-reveal text-xs sm:text-sm font-black text-purple-700" style={{ animationDelay: '360ms' }}>
+                    Ранг P — Пацифист! Ни одного удара по врагам!
+                  </div>
+                )}
+                {result.coinsEarned > 0 ? (
+                  <div
+                    className="animate-stat-reveal flex items-center justify-center gap-2 text-sm sm:text-base font-extrabold text-amber-600"
+                    style={{ animationDelay: '520ms' }}
+                  >
+                    <Coins className="h-5 w-5" />
+                    <span className="font-mono-num">+{result.coinsEarned} монет</span>
+                  </div>
+                ) : (
+                  <div className="animate-stat-reveal text-xs font-semibold text-slate-500" style={{ animationDelay: '480ms' }}>
+                    {stageId === 'run_gun'
+                      ? 'Все монеты уже собраны'
+                      : 'Монеты даются только за первую победу на Expert (+2)'}
+                  </div>
+                )}
               </div>
             ) : (
               <div className="animate-stat-reveal text-xs sm:text-sm font-semibold text-slate-600" style={{ animationDelay: '240ms' }}>
-                У босса осталось <span className="font-mono-num font-extrabold">{result.bossHpPercentLeft}%</span> здоровья
+                {stageId === 'run_gun'
+                  ? `Пройдено ${100 - result.bossHpPercentLeft}% дистанции`
+                  : <>У босса осталось <span className="font-mono-num font-extrabold">{result.bossHpPercentLeft}%</span> здоровья</>}
               </div>
             )}
 

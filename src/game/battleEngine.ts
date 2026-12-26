@@ -1,5 +1,5 @@
 import { arcadeAudio } from './audio';
-import { BOSSES, DIFFICULTY_META, getBoss, getWeapon } from './catalog';
+import { ASSETS, BOSSES, DIFFICULTY_META, getBoss, getWeapon } from './catalog';
 import {
   BattleHudSnapshot,
   BattleResult,
@@ -55,7 +55,34 @@ interface EnemyBullet {
   radius: number;
   color: string;
   parryable: boolean;
-  kind: 'orb' | 'note' | 'gear' | 'buoy' | 'star' | 'wave' | 'ring' | 'homing' | 'laser_warn' | 'laser_beam' | 'fist' | 'flame' | 'ember_orb' | 'feather' | 'mine' | 'parachute';
+  kind:
+    | 'orb'
+    | 'note'
+    | 'gear'
+    | 'buoy'
+    | 'star'
+    | 'wave'
+    | 'ring'
+    | 'homing'
+    | 'laser_warn'
+    | 'laser_beam'
+    | 'fist'
+    | 'flame'
+    | 'ember_orb'
+    | 'feather'
+    | 'mine'
+    | 'parachute'
+    | 'dirt'
+    | 'tear'
+    | 'mini_carrot'
+    | 'psy_warn'
+    | 'psy_beam'
+    | 'dragon_fireball'
+    | 'dragon_tail_warn'
+    | 'dragon_tail_slam'
+    | 'mini_robot'
+    | 'dragon_star'
+    | 'dragon_star_mini';
   life: number;
   maxLife: number;
   angle?: number;
@@ -67,6 +94,18 @@ interface EnemyBullet {
   parried?: boolean;
   isTarget?: boolean;
   splitting?: boolean;
+  splitsCross?: boolean;
+  destructible?: boolean;
+  ox?: number;
+  oy?: number;
+  tx?: number;
+  ty?: number;
+  baseY?: number;
+  waveAmp?: number;
+  waveFreq?: number;
+  wavePhase?: number;
+  jumpTimer?: number;
+  onTongue?: boolean;
   hp?: number;
 }
 
@@ -169,6 +208,24 @@ export class BattleEngine {
   private bossAnim = 0;
   private bossDeadTimer = 0;
   private bossDeadDuration = 2.4;
+  private veggieBgImg: HTMLImageElement | null = null;
+  private potatoShotIdx = 0;
+  private potatoVolleys = 0;
+  private onionCrying = false;
+  private carrotMode: 'homing' | 'laser' = 'homing';
+  private carrotBeamsLeft = 0;
+  private carrotEyeWaiting = false;
+  private carrotStillTime = 0;
+  private carrotWaitTime = 0;
+  private carrotEyeGlow = 0;
+  private veggieTransitionGrace = 0;
+  private veggieSpitAnim = 0;
+  // Metal Dragon reworked mechanics state
+  private dragonTailCd = 16;
+  private dragonFlyBgTimer = 0;
+  private dragonTongueActive = false;
+  private dragonRobotTimer = 1.6;
+  private dragonFlamerCd = 4.2;
 
   // Tutorial state
   private tutorialStep = 0;
@@ -194,6 +251,7 @@ export class BattleEngine {
     spd?: number;
     phase?: number;
     prevX?: number;
+    scrollVx?: number;
   }> = [];
   private bgClouds: Array<{ x: number; y: number; s: number; spd: number }> = [];
   private dustTimer = 0;
@@ -252,24 +310,34 @@ export class BattleEngine {
       this.spawnTutorialParryOrb();
       this.setBanner('ОБУЧЕНИЕ', 1.5);
     } else {
-      this.bossDef = getBoss(opts.stageId);
-      this.totalPhases = meta.phases;
+      this.bossDef = getBoss(opts.stageId as BossId);
+      // Овощебаза & Металлический Дракон always run all 3 iconic phases!
+      this.totalPhases = opts.stageId === 'veggie_gang' || opts.stageId === 'metal_dragon' ? 3 : meta.phases;
       this.bossMaxHp = Math.round(this.bossDef.baseHp * meta.hpMult);
       this.bossHp = this.bossMaxHp;
+      if (opts.stageId === 'veggie_gang') {
+        const img = new Image();
+        img.src = ASSETS.veggieBg;
+        this.veggieBgImg = img;
+      }
       this.bBaseX =
-        opts.stageId === 'metal_dragon'
-          ? 990
-          : opts.stageId === 'astra_sphinx' || opts.stageId === 'cyber_queen'
-            ? 950
-            : 965;
+        opts.stageId === 'veggie_gang'
+          ? 1005
+          : opts.stageId === 'metal_dragon'
+            ? 990
+            : opts.stageId === 'astra_sphinx' || opts.stageId === 'cyber_queen'
+              ? 950
+              : 965;
       this.bBaseY =
-        opts.stageId === 'metal_dragon'
-          ? 345
-          : opts.stageId === 'nitro_kraken'
-            ? 450
-            : opts.stageId === 'chrono_titan' || opts.stageId === 'magma_golem'
-              ? 410
-              : 330;
+        opts.stageId === 'veggie_gang'
+          ? GROUND_Y - 122
+          : opts.stageId === 'metal_dragon'
+            ? 345
+            : opts.stageId === 'nitro_kraken'
+              ? 450
+              : opts.stageId === 'chrono_titan' || opts.stageId === 'magma_golem'
+                ? 410
+                : 330;
       this.bx = this.bBaseX;
       this.by = this.bBaseY;
 
@@ -312,13 +380,21 @@ export class BattleEngine {
           { x: 250, y: 295, w: 145 },
         ];
       } else if (opts.stageId === 'metal_dragon') {
-        // Floating steel tower lifts inspired by Cuphead's Island 2 dragon fight!
+        // Right-scrolling cloud-steel lifts over bubbling lava floor!
+        // Placed at comfortable jumping heights above BOTH lava and Phase 2 tongue bridge & Phase 3 center flamethrower.
         this.platforms = [
-          { x: 150, y: 465, w: 175, baseX: 150, baseY: 465, ampX: 42, ampY: 14, spd: 1.25, phase: 0 },
-          { x: 380, y: 365, w: 170, baseX: 380, baseY: 365, ampX: 52, ampY: 18, spd: 1.1, phase: 2.1 },
-          { x: 600, y: 450, w: 165, baseX: 600, baseY: 450, ampX: 40, ampY: 16, spd: 1.35, phase: 4.2 },
-          { x: 240, y: 280, w: 155, baseX: 240, baseY: 280, ampX: 45, ampY: 12, spd: 1.0, phase: 1.1 },
+          { x: 80, y: 435, w: 155, baseY: 435, ampY: 8, spd: 1.3, phase: 0, scrollVx: 108 },
+          { x: 290, y: 300, w: 160, baseY: 300, ampY: 10, spd: 1.1, phase: 1.2, scrollVx: 108 },
+          { x: 520, y: 410, w: 155, baseY: 410, ampY: 8, spd: 1.25, phase: 2.4, scrollVx: 108 },
+          { x: 740, y: 280, w: 160, baseY: 280, ampY: 10, spd: 1.05, phase: 3.6, scrollVx: 108 },
+          { x: 960, y: 425, w: 155, baseY: 425, ampY: 9, spd: 1.2, phase: 4.8, scrollVx: 108 },
+          { x: -130, y: 315, w: 160, baseY: 315, ampY: 10, spd: 1.15, phase: 5.5, scrollVx: 108 },
         ];
+        this.px = 180;
+        this.py = 435;
+        this.onGround = true;
+        this.dragonTailCd = opts.difficulty === 'expert' ? 6.5 : 16.5;
+        this.dragonFlamerCd = opts.difficulty === 'expert' ? 3.2 : 4.2;
       } else if (opts.stageId === 'sky_baron') {
         this.px = 230;
         this.py = 360;
@@ -328,6 +404,10 @@ export class BattleEngine {
         this.bx = this.bBaseX;
         this.by = this.bBaseY;
         this.platforms = [];
+      } else if (opts.stageId === 'veggie_gang') {
+        // Pure open garden ground so jumping over dirt & dodging onion tears feels classic!
+        this.platforms = [];
+        this.px = 185;
       } else {
         this.platforms = [
           { x: 210, y: 460, w: 165 },
@@ -506,10 +586,16 @@ export class BattleEngine {
       if (c.x < -160) c.x = ARENA_W + 140;
     }
 
-    // Move drifting platforms (e.g., Metal Dragon steel tower lifts & Vortex Bird ledges)
+    // Move drifting & scrolling platforms (Metal Dragon rightward lifts & Vortex Bird ledges)
     for (const plat of this.platforms) {
       plat.prevX = plat.x;
-      if (plat.baseX !== undefined && plat.ampX) {
+      if (plat.scrollVx) {
+        plat.x += plat.scrollVx * dt;
+        if (plat.x > ARENA_W + 40) {
+          plat.x = -plat.w - 30;
+          plat.prevX = plat.x;
+        }
+      } else if (plat.baseX !== undefined && plat.ampX) {
         plat.x = plat.baseX + Math.sin(this.elapsed * (plat.spd ?? 1) + (plat.phase ?? 0)) * plat.ampX;
       }
       if (plat.baseY !== undefined && plat.ampY) {
@@ -843,9 +929,36 @@ export class BattleEngine {
     }
 
     if (this.py >= GROUND_Y) {
-      this.py = GROUND_Y;
-      this.pvy = 0;
-      landed = true;
+      if (this.opts.stageId === 'metal_dragon') {
+        // Bubbling lava floor: bounce high & take damage!
+        this.py = GROUND_Y - 6;
+        this.pvy = -960;
+        this.onGround = false;
+        this.airJumpsLeft = this.isChalice ? 1 : 0;
+        this.damagePlayer();
+        this.spawnBurst(this.px, GROUND_Y, 14, '#f97316');
+      } else {
+        this.py = GROUND_Y;
+        this.pvy = 0;
+        landed = true;
+      }
+    }
+
+    // Metal Dragon Phase 2 tongue runway: cannot stand on it (contact damage + bounce)!
+    if (
+      this.opts.stageId === 'metal_dragon' &&
+      this.dragonTongueActive &&
+      this.bossPhase === 2 &&
+      this.px > 180 &&
+      this.px < 1140 &&
+      this.py > 480 &&
+      this.py - 54 < 528
+    ) {
+      this.damagePlayer();
+      this.pvy = -780;
+      this.py = 472;
+      this.onGround = false;
+      this.spawnBurst(this.px, 492, 10, '#f43f5e');
     }
 
     if (landed && !this.onGround) {
@@ -1214,16 +1327,197 @@ export class BattleEngine {
       this.bossPhase = targetPhase;
       this.shakeMag = 14;
       this.hitstop = 0.08;
-      this.bossAttackTimer = 1.0;
+      this.bossAttackTimer = this.opts.stageId === 'veggie_gang' ? 1.15 : 1.0;
       this.spawnRing(this.bx, this.by, this.bossDef.primaryColor);
       this.spawnBurst(this.bx, this.by, 24, this.bossDef.secondaryColor);
       arcadeAudio.bossPhase();
-      this.setBanner(`ФАЗА ${this.bossPhase}!`, 1.1);
+      if (this.opts.stageId === 'veggie_gang') {
+        // Clear previous vegetable projectiles & relocate smoothly!
+        this.enemyBullets = [];
+        this.veggieTransitionGrace = 1.6;
+        if (targetPhase === 2) {
+          this.bBaseX = 640;
+          this.bBaseY = GROUND_Y - 126;
+          this.bx = 640;
+          this.by = GROUND_Y - 126;
+          this.onionCrying = true;
+          this.setBanner('ФАЗА 2: ЛУК!', 1.25);
+          // Gently shove player out of center if standing right on Onion sprout!
+          if (Math.abs(this.px - 640) < 130) {
+            this.px = this.px < 640 ? 440 : 840;
+          }
+          this.spawnSmokePuff(640, GROUND_Y - 10, 12);
+        } else if (targetPhase === 3) {
+          this.bBaseX = 640;
+          this.bBaseY = GROUND_Y - 190;
+          this.bx = 640;
+          this.by = GROUND_Y - 190;
+          this.onionCrying = false;
+          this.carrotMode = 'homing';
+          this.carrotEyeWaiting = false;
+          this.carrotBeamsLeft = 0;
+          this.setBanner('ФАЗА 3: МОРКОВКА!', 1.35);
+          this.spawnSmokePuff(640, GROUND_Y - 12, 14);
+        }
+      } else if (this.opts.stageId === 'metal_dragon') {
+        this.enemyBullets = [];
+        if (targetPhase === 2) {
+          // Fly away into background, then appear on the LEFT side and roll out tongue bridge!
+          this.dragonFlyBgTimer = 2.1;
+          this.dragonTongueActive = false;
+          this.dragonRobotTimer = 2.6;
+          this.bossAttackTimer = 2.4;
+          this.setBanner('ФАЗА 2: ОГНЕННЫЙ ЯЗЫК!', 1.6);
+        } else if (targetPhase === 3) {
+          // Return to right side as 3-Headed Mechanical Hydra!
+          this.dragonTongueActive = false;
+          this.dragonFlyBgTimer = 0;
+          this.bBaseX = 995;
+          this.bBaseY = 340;
+          this.bx = 995;
+          this.by = 340;
+          this.dragonFlamerCd = this.opts.difficulty === 'expert' ? 2.8 : 3.8;
+          this.bossAttackTimer = 1.1;
+          this.setBanner('ФАЗА 3: ТРИ ГОЛОВЫ!', 1.5);
+        }
+      } else {
+        this.setBanner(`ФАЗА ${this.bossPhase}!`, 1.1);
+      }
+    }
+
+    if (this.veggieTransitionGrace > 0) this.veggieTransitionGrace -= dt;
+    if (this.veggieSpitAnim > 0) this.veggieSpitAnim = Math.max(0, this.veggieSpitAnim - dt * 5);
+
+    // Metal Dragon Phase 2 background fly-across timer
+    if (this.opts.stageId === 'metal_dragon') {
+      if (this.dragonFlyBgTimer > 0) {
+        this.dragonFlyBgTimer = Math.max(0, this.dragonFlyBgTimer - dt);
+        if (this.dragonFlyBgTimer <= 0 && this.bossPhase === 2) {
+          this.bBaseX = 165;
+          this.bBaseY = 400;
+          this.bx = 165;
+          this.by = 400;
+          this.dragonTongueActive = true;
+          this.shakeMag = 12;
+          this.spawnSmokePuff(190, 495, 14);
+        }
+      }
+      // Phase 1 Tail Slam cooldown (15-20s Normal/Simple, 5-10s Expert)
+      if (this.bossPhase === 1) {
+        this.dragonTailCd -= dt;
+        if (this.dragonTailCd <= 0) {
+          const isExp = this.opts.difficulty === 'expert';
+          this.dragonTailCd = isExp ? 5 + Math.random() * 5 : 15 + Math.random() * 5;
+          const lockX = Math.max(90, Math.min(820, this.px));
+          this.enemyBullets.push({
+            x: lockX - 36,
+            y: 0,
+            vx: 0,
+            vy: 0,
+            radius: 36,
+            w: 72,
+            h: GROUND_Y,
+            color: '#94a3b8',
+            parryable: false,
+            kind: 'dragon_tail_warn',
+            life: 2.55,
+            maxLife: 2.55,
+            warnTimer: 2.0,
+          });
+        }
+      }
+      // Phase 3 Middle Head Center Flamethrower
+      if (this.bossPhase === 3) {
+        this.dragonFlamerCd -= dt;
+        if (this.dragonFlamerCd <= 0) {
+          const isExp = this.opts.difficulty === 'expert';
+          this.dragonFlamerCd = isExp ? 4.2 : 5.4;
+          this.enemyBullets.push({
+            x: 0,
+            y: 410,
+            vx: 0,
+            vy: 0,
+            radius: 44,
+            w: this.bx - 90,
+            h: 92,
+            color: '#f97316',
+            parryable: false,
+            kind: 'laser_warn',
+            life: 2.4,
+            maxLife: 2.4,
+            warnTimer: 0.95,
+          });
+        }
+      }
     }
 
     // Idle boss motion per character
     const sway = this.bossPhase >= 3 ? 1.45 : 1;
-    if (this.opts.stageId === 'volt_diva') {
+    if (this.opts.stageId === 'veggie_gang') {
+      if (this.bossPhase === 1) {
+        // Potato anchored firmly on right side with fierce breathing squash
+        this.bx = 1005;
+        this.by = GROUND_Y - 122 + Math.sin(this.bossAnim * 5.5) * 4;
+      } else if (this.bossPhase === 2) {
+        // Onion trembling & crying right in the center!
+        this.bx = 640 + Math.sin(this.bossAnim * 24) * 3.5;
+        this.by = GROUND_Y - 126 + Math.sin(this.bossAnim * 6) * 3;
+      } else {
+        // Carrot swaying psychically in center-back!
+        this.bx = 640 + Math.sin(this.bossAnim * 1.6) * 14;
+        this.by = GROUND_Y - 190 + Math.cos(this.bossAnim * 2.4) * 6;
+      }
+
+      // Carrot 3rd-eye waiting laser logic: waits until player stops moving (or max 1.15s)!
+      if (this.bossPhase === 3 && this.carrotEyeWaiting) {
+        this.carrotEyeGlow = Math.min(1, this.carrotEyeGlow + dt * 2.5);
+        this.carrotWaitTime += dt;
+        const playerSpeed = Math.hypot(this.pvx, this.pvy);
+        if (playerSpeed < 50) {
+          this.carrotStillTime += dt;
+        } else {
+          this.carrotStillTime = Math.max(0, this.carrotStillTime - dt * 0.5);
+        }
+
+        if (this.carrotStillTime >= 0.16 || this.carrotWaitTime >= 1.15) {
+          // Lock exact spot where player stopped and fire psychic 3rd-eye beam!
+          const eyeX = this.bx;
+          const eyeY = this.by - 62;
+          const targetX = this.px;
+          const targetY = this.py - (this.ducking ? 20 : 34);
+          this.enemyBullets.push({
+            x: targetX,
+            y: targetY,
+            ox: eyeX,
+            oy: eyeY,
+            tx: targetX,
+            ty: targetY,
+            vx: 0,
+            vy: 0,
+            radius: 18,
+            color: '#facc15',
+            parryable: false,
+            kind: 'psy_warn',
+            life: 0.92,
+            maxLife: 0.92,
+            warnTimer: 0.48,
+          });
+          this.carrotBeamsLeft -= 1;
+          this.carrotStillTime = 0;
+          this.carrotWaitTime = 0;
+          if (this.carrotBeamsLeft <= 0) {
+            this.carrotEyeWaiting = false;
+            this.carrotMode = 'homing';
+            this.bossAttackTimer = 1.65;
+          } else {
+            this.carrotEyeWaiting = false;
+            this.bossAttackTimer = 0.72; // brief pause before tracking next stop!
+          }
+        }
+      } else if (this.carrotEyeGlow > 0) {
+        this.carrotEyeGlow = Math.max(0, this.carrotEyeGlow - dt * 2.0);
+      }
+    } else if (this.opts.stageId === 'volt_diva') {
       this.bx = this.bBaseX + Math.sin(this.bossAnim * 1.4 * sway) * 55;
       this.by = this.bBaseY + Math.cos(this.bossAnim * 2.1 * sway) * 95;
     } else if (this.opts.stageId === 'chrono_titan' || this.opts.stageId === 'magma_golem') {
@@ -1242,8 +1536,17 @@ export class BattleEngine {
       this.bx = this.bBaseX + Math.sin(this.bossAnim * 1.3 * sway) * 58;
       this.by = this.bBaseY + Math.cos(this.bossAnim * 1.9 * sway) * 72;
     } else if (this.opts.stageId === 'metal_dragon') {
-      this.bx = this.bBaseX + Math.sin(this.bossAnim * 0.9 * sway) * 44;
-      this.by = this.bBaseY + Math.sin(this.bossAnim * 1.65 * sway) * (this.bossPhase === 3 ? 65 : 42);
+      if (this.dragonFlyBgTimer > 0) {
+        // Hidden behind scene while flying across background
+        this.bx = -400;
+        this.by = -400;
+      } else if (this.bossPhase === 2) {
+        this.bx = 160 + Math.sin(this.bossAnim * 1.4) * 8;
+        this.by = 410 + Math.sin(this.bossAnim * 2.1) * 10;
+      } else {
+        this.bx = 990 + Math.sin(this.bossAnim * 0.9 * sway) * 32;
+        this.by = 340 + Math.sin(this.bossAnim * 1.65 * sway) * (this.bossPhase === 3 ? 32 : 42);
+      }
     } else if (this.opts.stageId === 'sky_baron') {
       if (this.bossPhase === 1) {
         this.bx = this.bBaseX + Math.sin(this.bossAnim * 1.1) * 70;
@@ -1262,11 +1565,16 @@ export class BattleEngine {
       this.by = this.bBaseY + Math.sin(this.bossAnim * 2.0 * sway) * 80;
     }
 
-    // Explicit boss body contact damage (smoke dash passes cleanly through!)
+    // Explicit boss body contact damage (smoke dash passes cleanly through; no unfair hit for veggie_gang Carrot/Onion background!)
+    const skipContact =
+      (this.opts.stageId === 'veggie_gang' &&
+        (this.bossPhase >= 2 || this.veggieTransitionGrace > 0)) ||
+      (this.opts.stageId === 'metal_dragon' && this.dragonFlyBgTimer > 0);
     const bossHitRadius = this.opts.stageId === 'metal_dragon' ? 92 : this.opts.stageId === 'sky_baron' && this.bossPhase === 2 ? 105 : 76;
     const smokeDashImmune = this.dashTimer > 0 && this.opts.equippedCharm === 'smoke_dash';
     const playerCy = this.isPlane ? this.py : this.py - (this.ducking ? 22 : 34);
     if (
+      !skipContact &&
       !smokeDashImmune &&
       Math.hypot(this.px - this.bx, playerCy - this.by) <= bossHitRadius + 16
     ) {
@@ -1274,7 +1582,11 @@ export class BattleEngine {
     }
 
     this.bossAttackTimer -= dt;
-    if (this.bossAttackTimer <= 0) {
+    if (
+      this.bossAttackTimer <= 0 &&
+      !this.carrotEyeWaiting &&
+      !(this.opts.stageId === 'metal_dragon' && this.dragonFlyBgTimer > 0)
+    ) {
       this.launchBossAttack(speed);
     }
   }
@@ -1283,6 +1595,99 @@ export class BattleEngine {
     const p = this.bossPhase;
     const isExpert = this.opts.difficulty === 'expert';
     this.bossPatternIdx = (this.bossPatternIdx + 1) % 3;
+
+    if (this.opts.stageId === 'veggie_gang') {
+      if (p === 1) {
+        // Phase 1: Potato — spits 3 brown dirt clods + 4th PINK parryable dirt clod along ground; gets FASTER every volley!
+        const volleyBoost = Math.min(1.85, 1 + this.potatoVolleys * 0.14);
+        const isPink = this.potatoShotIdx === 3;
+        this.veggieSpitAnim = 1;
+        this.enemyBullets.push({
+          x: this.bx - 76,
+          y: GROUND_Y - 34,
+          vx: -(430 * volleyBoost * speed),
+          vy: 0,
+          radius: isPink ? 25 : 22,
+          color: isPink ? '#ff2e97' : '#854d0e',
+          parryable: isPink,
+          kind: 'dirt',
+          life: 4.5,
+          maxLife: 4.5,
+          angle: 0,
+        });
+        this.spawnBurst(this.bx - 84, GROUND_Y - 34, 6, isPink ? '#ff2e97' : '#a16207');
+        arcadeAudio.hitBoss();
+
+        this.potatoShotIdx += 1;
+        if (this.potatoShotIdx >= 4) {
+          this.potatoShotIdx = 0;
+          this.potatoVolleys += 1;
+          this.bossAttackTimer = Math.max(0.72, 1.35 / volleyBoost);
+        } else {
+          this.bossAttackTimer = Math.max(0.32, 0.72 / volleyBoost);
+        }
+      } else if (p === 2) {
+        // Phase 2: Crying Onion — tears rain from the top of the screen, some PINK parryable!
+        const count = isExpert ? 4 : 3;
+        for (let i = 0; i < count; i++) {
+          const isPink = i === 0 && Math.random() < 0.72;
+          const side = Math.random() < 0.5 ? -1 : 1;
+          const tx = side < 0 ? 75 + Math.random() * 440 : 765 + Math.random() * 440;
+          this.enemyBullets.push({
+            x: tx,
+            y: -30 - i * 45,
+            vx: 0,
+            vy: (320 + Math.random() * 90) * speed,
+            radius: isPink ? 20 : 17,
+            color: isPink ? '#ff2e97' : '#38bdf8',
+            parryable: isPink,
+            kind: 'tear',
+            life: 4.2,
+            maxLife: 4.2,
+          });
+        }
+        this.bossAttackTimer = isExpert ? 0.58 : 0.78;
+      } else {
+        // Phase 3: Carrot — alternates homing mini-carrots & 3rd-eye waiting lasers!
+        if (this.carrotBeamsLeft > 0) {
+          this.carrotEyeWaiting = true;
+          this.carrotStillTime = 0;
+          this.carrotWaitTime = 0;
+          return;
+        }
+        if (this.carrotMode === 'homing') {
+          const count = isExpert ? 3 : 2;
+          for (let i = 0; i < count; i++) {
+            const sx = i % 2 === 0 ? 110 + Math.random() * 200 : ARENA_W - 110 - Math.random() * 200;
+            this.enemyBullets.push({
+              x: sx,
+              y: -36 - i * 40,
+              vx: 0,
+              vy: 150 * speed,
+              radius: 22,
+              color: '#f97316',
+              parryable: false,
+              kind: 'mini_carrot',
+              destructible: true,
+              hp: 26,
+              life: 6.5,
+              maxLife: 6.5,
+              angle: Math.PI / 2,
+            });
+          }
+          this.carrotMode = 'laser';
+          this.bossAttackTimer = isExpert ? 1.35 : 1.75;
+        } else {
+          // Activate 3rd-eye tracking laser mode (3 beams that wait for you to stop!)
+          this.carrotBeamsLeft = isExpert ? 4 : 3;
+          this.carrotEyeWaiting = true;
+          this.carrotStillTime = 0;
+          this.carrotWaitTime = 0;
+          this.bossAttackTimer = 1.0;
+        }
+      }
+      return;
+    }
 
     if (this.opts.stageId === 'sky_baron') {
       if (p === 1) {
@@ -1964,181 +2369,82 @@ export class BattleEngine {
         this.bossAttackTimer = isExpert ? 1.1 : 1.55;
       }
     } else if (this.opts.stageId === 'metal_dragon') {
-      // Cuphead-inspired Metal Dragon inside the Metallic Tower!
       if (p === 1) {
-        if (this.bossPatternIdx === 0) {
-          // Fiery ring burst (including pink parryable ring)
-          const n = isExpert ? 4 : 3;
-          for (let i = 0; i < n; i++) {
-            const pink = i === n - 1;
-            const ang = Math.atan2(this.py - 34 - (this.by - 50), this.px - (this.bx - 80)) + (i - (n - 1) / 2) * 0.16;
-            this.enemyBullets.push({
-              x: this.bx - 90,
-              y: this.by - 40,
-              vx: Math.cos(ang) * (410 + i * 35) * speed,
-              vy: Math.sin(ang) * (410 + i * 35) * speed,
-              radius: pink ? 24 : 21,
-              color: pink ? '#ff2e97' : '#f97316',
-              parryable: pink,
-              kind: 'ring',
-              life: 5,
-              maxLife: 5,
-            });
-          }
-          this.bossAttackTimer = isExpert ? 1.1 : 1.55;
-        } else if (this.bossPatternIdx === 1) {
-          // Steel eye laser beam warning -> blast
-          const ly = Math.max(180, Math.min(GROUND_Y - 40, this.py - 30));
+        // Phase 1: Weaving snake fireballs (1 normally, sometimes 2 on distinct trajectories!)
+        // Tail slam runs on its own 15-20s (5-10s Expert) bottom-lava telegraph timer!
+        const doubleShot = Math.random() < (isExpert ? 0.5 : 0.35);
+        const count = doubleShot ? 2 : 1;
+        for (let i = 0; i < count; i++) {
+          const baseY = 230 + Math.random() * 220;
+          const amp = i === 0 ? 115 : 85;
+          const phase = i === 0 ? 0 : Math.PI * 0.85;
+          const pink = i === 1 && Math.random() < 0.45;
           this.enemyBullets.push({
-            x: 0,
-            y: ly,
-            vx: 0,
+            x: this.bx - 90,
+            y: baseY,
+            baseY,
+            waveAmp: amp,
+            waveFreq: i === 0 ? 3.8 : 4.7,
+            wavePhase: phase,
+            vx: -(335 + i * 35) * speed,
             vy: 0,
-            radius: 22,
-            w: this.bx - 90,
-            h: 38,
-            color: '#ef4444',
-            parryable: false,
-            kind: 'laser_warn',
-            life: 1.45,
-            maxLife: 1.45,
-            warnTimer: 0.78,
+            radius: pink ? 23 : 20,
+            color: pink ? '#ff2e97' : '#f97316',
+            parryable: pink,
+            kind: 'dragon_fireball',
+            life: 6.5,
+            maxLife: 6.5,
           });
-          this.bossAttackTimer = isExpert ? 1.25 : 1.7;
-        } else {
-          // Rising metal tail strike wave
-          this.enemyBullets.push({
-            x: Math.max(110, Math.min(760, this.px)) - 30,
-            y: 0,
-            vx: 0,
-            vy: 0,
-            radius: 30,
-            w: 60,
-            h: GROUND_Y,
-            color: '#cbd5e1',
-            parryable: false,
-            kind: 'laser_warn',
-            life: 1.4,
-            maxLife: 1.4,
-            warnTimer: 0.75,
-          });
-          this.bossAttackTimer = isExpert ? 1.15 : 1.55;
         }
+        this.bossAttackTimer = isExpert ? 1.15 : 1.55;
       } else if (p === 2) {
-        // Phase 2: Marching bouncing plasma fireballs & leaping sparks (Grim Matchstick style!)
-        if (this.bossPatternIdx === 0 || this.bossPatternIdx === 2) {
-          const count = isExpert ? 5 : 4;
-          for (let i = 0; i < count; i++) {
-            const pink = i === 1;
-            this.enemyBullets.push({
-              x: this.bx - 60 + i * 28,
-              y: GROUND_Y - 28,
-              vx: -(260 + i * 18) * speed,
-              vy: -(i % 2 === 0 ? 520 : 120),
-              radius: pink ? 22 : 19,
-              color: pink ? '#ff2e97' : '#f97316',
-              parryable: pink,
-              kind: 'flame',
-              life: 5.5,
-              maxLife: 5.5,
-              gravity: 880,
-              bounces: 5,
-            });
-          }
-          this.bossAttackTimer = isExpert ? 1.2 : 1.65;
-        } else {
-          // Sweeping mid-air fireball ring + tail warning
-          for (let i = 0; i < 3; i++) {
-            this.enemyBullets.push({
-              x: this.bx - 80,
-              y: 250 + i * 120,
-              vx: -380 * speed,
-              vy: 0,
-              radius: 20,
-              color: i === 1 ? '#ff2e97' : '#fb923c',
-              parryable: i === 1,
-              kind: 'ring',
-              life: 4.5,
-              maxLife: 4.5,
-            });
-          }
-          this.bossAttackTimer = isExpert ? 1.1 : 1.5;
-        }
-      } else {
-        // Phase 3: 3-Headed Mecha-Dragon! Sweeping furnace flamethrower & splitting metallic ember orbs!
-        if (this.bossPatternIdx === 0) {
-          // Splitting metallic ember orbs (shoot them and they split into 4 cross-sparks!)
-          const n = isExpert ? 4 : 3;
-          for (let i = 0; i < n; i++) {
-            this.enemyBullets.push({
-              x: this.bx - 95,
-              y: this.by - 80 + i * 78,
-              vx: -(260 + i * 35) * speed,
-              vy: (i - 1) * 55,
-              radius: 24,
-              color: '#facc15',
-              parryable: false,
-              kind: 'ember_orb',
-              life: 5.2,
-              maxLife: 5.2,
-              splitting: true,
-              hp: 16,
-            });
-          }
-          this.bossAttackTimer = isExpert ? 1.25 : 1.65;
-        } else if (this.bossPatternIdx === 1) {
-          // Central head sweeping furnace flamethrower beam across platform lane!
-          const laneY = Math.max(250, Math.min(GROUND_Y - 52, this.py - 28));
+        // Phase 2: Mini-robots marching rightward across the dragon's tongue bridge & jumping at player!
+        const count = isExpert ? 2 : 1;
+        for (let i = 0; i < count; i++) {
           this.enemyBullets.push({
-            x: 0,
-            y: laneY,
-            vx: 0,
+            x: 220 + i * 55,
+            y: 472,
+            vx: (155 + i * 25) * speed,
             vy: 0,
-            radius: 30,
-            w: this.bx - 95,
-            h: 58,
-            color: '#f97316',
+            radius: 21,
+            color: '#94a3b8',
             parryable: false,
-            kind: 'laser_warn',
-            life: 1.75,
-            maxLife: 1.75,
-            warnTimer: 0.72,
+            kind: 'mini_robot',
+            onTongue: true,
+            destructible: true,
+            hp: 42,
+            jumpTimer: 0.75 + Math.random() * 1.15,
+            gravity: 1380,
+            life: 7.5,
+            maxLife: 7.5,
           });
-          // Pink parryable spark below/above
-          this.enemyBullets.push({
-            x: this.bx - 70,
-            y: laneY > 400 ? laneY - 120 : laneY + 120,
-            vx: -340 * speed,
-            vy: 0,
-            radius: 20,
-            color: '#ff2e97',
-            parryable: true,
-            kind: 'ring',
-            life: 4.5,
-            maxLife: 4.5,
-          });
-          this.bossAttackTimer = isExpert ? 1.3 : 1.75;
-        } else {
-          // Triple-head synchronized flame volley
-          const headOffsets = [-82, 0, 82];
-          for (let i = 0; i < headOffsets.length; i++) {
-            const ang = Math.PI + (i - 1) * 0.22;
-            const pink = i === 1;
-            this.enemyBullets.push({
-              x: this.bx - 105,
-              y: this.by + headOffsets[i],
-              vx: Math.cos(ang) * 430 * speed,
-              vy: Math.sin(ang) * 430 * speed,
-              radius: pink ? 22 : 19,
-              color: pink ? '#ff2e97' : '#ef4444',
-              parryable: pink,
-              kind: 'flame',
-              life: 4.6,
-              maxLife: 4.6,
-            });
-          }
-          this.bossAttackTimer = isExpert ? 0.95 : 1.35;
         }
+        this.bossAttackTimer = isExpert ? 1.45 : 1.95;
+      } else {
+        // Phase 3: 3-Headed Mechanical Hydra!
+        // Head 1 (TOP): fires energy stars that split into a "+" (UP/DOWN/LEFT/RIGHT) when shot!
+        // Head 2 (MIDDLE): fires central flamethrower on its own timer!
+        // Head 3 (BOTTOM): does nothing (goofy idle)!
+        const topHeadX = this.bx - 80;
+        const topHeadY = this.by - 96;
+        const pink = Math.random() < 0.28;
+        this.enemyBullets.push({
+          x: topHeadX,
+          y: topHeadY,
+          vx: -(245 + Math.random() * 45) * speed,
+          vy: (Math.random() - 0.5) * 60,
+          radius: 24,
+          color: pink ? '#ff2e97' : '#facc15',
+          parryable: pink,
+          kind: 'dragon_star',
+          splitsCross: true,
+          destructible: true,
+          hp: 24,
+          angle: 0,
+          life: 6,
+          maxLife: 6,
+        });
+        this.bossAttackTimer = isExpert ? 1.15 : 1.65;
       }
     } else {
       // Astra Sphinx — grand solar finale
@@ -2243,38 +2549,63 @@ export class BattleEngine {
       b.x += b.vx * dt;
       b.y += b.vy * dt;
 
-      // Metal Dragon Phase 3 splitting metallic ember orbs: hitting them splits them into 4 diagonal cross-sparks!
+      // Destructible homing mini-carrots & Metal Dragon splitting metallic ember orbs
       if (b.life > 0) {
         for (let j = this.enemyBullets.length - 1; j >= 0; j--) {
           const eb = this.enemyBullets[j];
-          if (!eb.splitting || eb.life <= 0) continue;
+          if ((!eb.splitting && !eb.splitsCross && !eb.destructible) || eb.life <= 0) continue;
           if (Math.hypot(b.x - eb.x, b.y - eb.y) <= b.radius + eb.radius) {
             eb.hp = (eb.hp ?? 16) - b.damage;
-            this.spawnBurst(eb.x, eb.y, 4, '#facc15');
+            this.spawnBurst(eb.x, eb.y, 4, eb.destructible ? '#f97316' : '#facc15');
             if (!b.pierce) b.life = 0;
             if (eb.hp <= 0) {
               eb.life = 0;
               arcadeAudio.hitBoss();
               this.spawnBurst(eb.x, eb.y, 10, '#f97316');
-              const diag = [
-                [1, 1],
-                [1, -1],
-                [-1, 1],
-                [-1, -1],
-              ];
-              for (const [dx, dy] of diag) {
-                this.enemyBullets.push({
-                  x: eb.x,
-                  y: eb.y,
-                  vx: dx * 300,
-                  vy: dy * 300,
-                  radius: 13,
-                  color: '#ef4444',
-                  parryable: false,
-                  kind: 'flame',
-                  life: 2.8,
-                  maxLife: 2.8,
-                });
+              if (eb.splitsCross) {
+                // Phase 3 dragon star splits into a "+" cross (UP, DOWN, LEFT, RIGHT)!
+                const cross = [
+                  [0, -1],
+                  [0, 1],
+                  [-1, 0],
+                  [1, 0],
+                ];
+                for (const [dx, dy] of cross) {
+                  this.enemyBullets.push({
+                    x: eb.x,
+                    y: eb.y,
+                    vx: dx * 360,
+                    vy: dy * 360,
+                    radius: 13,
+                    color: '#fde047',
+                    parryable: false,
+                    kind: 'dragon_star_mini',
+                    angle: 0,
+                    life: 3.2,
+                    maxLife: 3.2,
+                  });
+                }
+              } else if (eb.splitting) {
+                const diag = [
+                  [1, 1],
+                  [1, -1],
+                  [-1, 1],
+                  [-1, -1],
+                ];
+                for (const [dx, dy] of diag) {
+                  this.enemyBullets.push({
+                    x: eb.x,
+                    y: eb.y,
+                    vx: dx * 300,
+                    vy: dy * 300,
+                    radius: 13,
+                    color: '#ef4444',
+                    parryable: false,
+                    kind: 'flame',
+                    life: 2.8,
+                    maxLife: 2.8,
+                  });
+                }
               }
             }
             break;
@@ -2328,7 +2659,48 @@ export class BattleEngine {
       if (b.isTarget) continue;
 
       b.life -= dt;
-      if (b.kind === 'laser_warn') {
+      if (b.kind === 'psy_warn') {
+        b.warnTimer = (b.warnTimer ?? 0) - dt;
+        if ((b.warnTimer ?? 0) <= 0) {
+          b.kind = 'psy_beam';
+          this.shakeMag = Math.max(this.shakeMag, 9);
+          arcadeAudio.dash();
+        }
+      } else if (b.kind === 'psy_beam') {
+        // Point-to-segment distance check from Carrot's 3rd eye through locked target spot!
+        const ox = b.ox ?? 640;
+        const oy = b.oy ?? 360;
+        const tx = b.tx ?? px;
+        const ty = b.ty ?? py;
+        const dx = tx - ox;
+        const dy = ty - oy;
+        const len = Math.max(1, Math.hypot(dx, dy));
+        const ux = dx / len;
+        const uy = dy / len;
+        const ex = ox + ux * 1500;
+        const ey = oy + uy * 1500;
+        const proj = Math.max(0, Math.min(1500, (px - ox) * ux + (py - oy) * uy));
+        const cx = ox + ux * proj;
+        const cy = oy + uy * proj;
+        void ex;
+        void ey;
+        if (Math.hypot(px - cx, py - cy) <= 18 + pRad) {
+          this.damagePlayer();
+        }
+      } else if (b.kind === 'dragon_tail_warn') {
+        b.warnTimer = (b.warnTimer ?? 0) - dt;
+        if ((b.warnTimer ?? 0) <= 0) {
+          b.kind = 'dragon_tail_slam';
+          this.shakeMag = Math.max(this.shakeMag, 12);
+          this.spawnBurst(b.x + (b.w ?? 72) / 2, GROUND_Y, 16, '#f97316');
+          arcadeAudio.dash();
+        }
+      } else if (b.kind === 'dragon_tail_slam') {
+        const w = b.w ?? 72;
+        if (px + pRad > b.x && px - pRad < b.x + w && py + pRad > 0 && py - pRad < GROUND_Y) {
+          this.damagePlayer();
+        }
+      } else if (b.kind === 'laser_warn') {
         b.warnTimer = (b.warnTimer ?? 0) - dt;
         if ((b.warnTimer ?? 0) <= 0) {
           b.kind = 'laser_beam';
@@ -2344,23 +2716,78 @@ export class BattleEngine {
           this.damagePlayer();
         }
       } else {
-        if (b.kind === 'homing') {
+        if (b.kind === 'dragon_fireball') {
+          const age = b.maxLife - b.life;
+          b.x += b.vx * dt;
+          b.y = (b.baseY ?? b.y) + Math.sin(age * (b.waveFreq ?? 4) + (b.wavePhase ?? 0)) * (b.waveAmp ?? 105);
+          b.angle = Math.atan2(
+            Math.cos(age * (b.waveFreq ?? 4) + (b.wavePhase ?? 0)) * (b.waveAmp ?? 105) * (b.waveFreq ?? 4),
+            b.vx
+          );
+          if (Math.hypot(b.x - px, b.y - py) <= b.radius + pRad - 4) {
+            if (b.parryable && (this.isPlane || !this.onGround) && this.opts.equippedCharm === 'auto_parry') {
+              this.tryParry(false);
+            } else {
+              this.damagePlayer();
+              b.life = 0;
+            }
+          }
+          if (b.life <= 0 || b.x < -200 || b.x > ARENA_W + 200) this.enemyBullets.splice(i, 1);
+          continue;
+        }
+        if (b.kind === 'mini_robot') {
+          if (b.onTongue) {
+            b.jumpTimer = (b.jumpTimer ?? 1) - dt;
+            if (b.jumpTimer <= 0 && b.x > 260 && b.x < 1040) {
+              // 50% direct jump to player, 50% predictive jump ahead of player's velocity!
+              const predict = Math.random() < 0.5;
+              const targetX = predict ? this.px + this.pvx * 0.45 : this.px;
+              const targetY = this.py - 34;
+              const flightTime = 0.72;
+              b.vx = Math.max(-440, Math.min(440, (targetX - b.x) / flightTime));
+              b.vy = Math.max(-880, Math.min(-420, (targetY - b.y - 0.5 * (b.gravity ?? 1380) * flightTime * flightTime) / flightTime));
+              b.onTongue = false;
+              this.spawnBurst(b.x, b.y + 14, 5, '#facc15');
+            }
+          } else {
+            b.vy += (b.gravity ?? 1380) * dt;
+            if (b.y >= 472 && b.vy > 0 && b.x >= 180 && b.x <= 1120) {
+              b.y = 472;
+              b.vy = 0;
+              b.vx = 165 * DIFFICULTY_META[this.opts.difficulty].speedMult;
+              b.onTongue = true;
+              b.jumpTimer = 0.9 + Math.random() * 1.1;
+            }
+          }
+          b.x += b.vx * dt;
+          b.y += b.vy * dt;
+          if (Math.hypot(b.x - px, b.y - py) <= b.radius + pRad - 4) {
+            this.damagePlayer();
+            b.life = 0;
+          }
+          if (b.life <= 0 || b.x > ARENA_W + 120 || b.x < -120 || b.y > ARENA_H + 100) this.enemyBullets.splice(i, 1);
+          continue;
+        }
+        if (b.kind === 'homing' || b.kind === 'mini_carrot') {
           const dx = px - b.x;
           const dy = py - b.y;
           const ang = Math.atan2(dy, dx);
-          const spd = 250 * DIFFICULTY_META[this.opts.difficulty].speedMult;
-          b.vx += (Math.cos(ang) * spd - b.vx) * Math.min(1, dt * 2.1);
-          b.vy += (Math.sin(ang) * spd - b.vy) * Math.min(1, dt * 2.1);
+          const spd = (b.kind === 'mini_carrot' ? 215 : 250) * DIFFICULTY_META[this.opts.difficulty].speedMult;
+          b.vx += (Math.cos(ang) * spd - b.vx) * Math.min(1, dt * (b.kind === 'mini_carrot' ? 2.6 : 2.1));
+          b.vy += (Math.sin(ang) * spd - b.vy) * Math.min(1, dt * (b.kind === 'mini_carrot' ? 2.6 : 2.1));
+          if (b.kind === 'mini_carrot') b.angle = Math.atan2(b.vy, b.vx);
         } else if (b.kind === 'mine') {
           b.vy = Math.sin(this.elapsed * 2.8 + (b.maxLife - b.life) * 2) * 42;
           if (b.angle !== undefined) b.angle += dt * 1.4;
         } else if (b.kind === 'parachute') {
           b.vx = Math.sin(b.life * 3.8) * 52;
+        } else if (b.kind === 'dirt') {
+          b.angle = (b.angle ?? 0) - dt * 10;
         }
         if (b.gravity) {
           b.vy += b.gravity * dt;
         }
-        if (b.angle !== undefined && (b.kind === 'gear' || b.kind === 'star')) {
+        if (b.angle !== undefined && (b.kind === 'gear' || b.kind === 'star' || b.kind === 'dragon_star' || b.kind === 'dragon_star_mini')) {
           b.angle += dt * 7;
         }
         b.x += b.vx * dt;
@@ -2580,10 +3007,22 @@ export class BattleEngine {
     if (!this.isPlane) {
       const floorTopPx = oy + GROUND_Y * scale;
       if (floorTopPx < ch) {
-        ctx.fillStyle = this.bossDef.floorColor;
-        ctx.fillRect(0, floorTopPx, cw, ch - floorTopPx);
-        ctx.fillStyle = this.bossDef.floorAccent;
-        ctx.fillRect(0, floorTopPx, cw, Math.max(3, 8 * scale));
+        if (this.opts.stageId === 'metal_dragon') {
+          const lavaOuter = ctx.createLinearGradient(0, floorTopPx, 0, ch);
+          lavaOuter.addColorStop(0, '#facc15');
+          lavaOuter.addColorStop(0.25, '#f97316');
+          lavaOuter.addColorStop(0.68, '#dc2626');
+          lavaOuter.addColorStop(1, '#7f1d1d');
+          ctx.fillStyle = lavaOuter;
+          ctx.fillRect(0, floorTopPx, cw, ch - floorTopPx);
+          ctx.fillStyle = '#fef08a';
+          ctx.fillRect(0, floorTopPx, cw, Math.max(3, 6 * scale));
+        } else {
+          ctx.fillStyle = this.bossDef.floorColor;
+          ctx.fillRect(0, floorTopPx, cw, ch - floorTopPx);
+          ctx.fillStyle = this.bossDef.floorAccent;
+          ctx.fillRect(0, floorTopPx, cw, Math.max(3, 8 * scale));
+        }
       }
     }
 
@@ -2674,6 +3113,37 @@ export class BattleEngine {
         ctx.lineTo(wx - 90, wy);
         ctx.stroke();
       }
+      return;
+    }
+
+    // User's watercolor garden background for Овощебаза!
+    if (this.opts.stageId === 'veggie_gang') {
+      const sky = ctx.createLinearGradient(0, 0, 0, GROUND_Y);
+      sky.addColorStop(0, '#7dd3fc');
+      sky.addColorStop(1, '#dcfce7');
+      ctx.fillStyle = sky;
+      ctx.fillRect(-1600, -1000, ARENA_W + 3200, GROUND_Y + 1000);
+      if (this.veggieBgImg && this.veggieBgImg.complete && this.veggieBgImg.naturalWidth > 0) {
+        const iw = this.veggieBgImg.naturalWidth;
+        const ih = this.veggieBgImg.naturalHeight;
+        const targetW = ARENA_W + 120;
+        const targetH = ARENA_H + 40;
+        const cover = Math.max(targetW / iw, targetH / ih);
+        const dw = iw * cover;
+        const dh = ih * cover;
+        ctx.drawImage(this.veggieBgImg, (ARENA_W - dw) / 2, (ARENA_H - dh) / 2 - 18, dw, dh);
+      }
+      // Subtle translucent grassy ground line matching the farm soil
+      ctx.fillStyle = 'rgba(120, 53, 15, 0.86)';
+      ctx.fillRect(-1600, GROUND_Y, ARENA_W + 3200, ARENA_H + 1000);
+      ctx.fillStyle = '#65a30d';
+      ctx.fillRect(-1600, GROUND_Y, ARENA_W + 3200, 12);
+      ctx.strokeStyle = INK;
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.moveTo(-1600, GROUND_Y);
+      ctx.lineTo(ARENA_W + 1600, GROUND_Y);
+      ctx.stroke();
       return;
     }
 
@@ -2896,26 +3366,93 @@ export class BattleEngine {
         ctx.fill();
         ctx.stroke();
       }
+      // Phase 2 Transition: Dark Dragon Silhouette flying across the background from RIGHT to LEFT!
+      if (this.dragonFlyBgTimer > 0) {
+        const t = 1 - this.dragonFlyBgTimer / 2.1;
+        const sx = 1080 - t * 1040;
+        const sy = 250 + Math.sin(t * Math.PI * 2) * 45;
+        const sc = 0.42 + Math.sin(t * Math.PI) * 0.14;
+        ctx.save();
+        ctx.translate(sx, sy);
+        ctx.scale(sc, sc);
+        ctx.fillStyle = 'rgba(15, 23, 42, 0.78)';
+        const wingFlap = Math.sin(this.bossAnim * 14) * 55;
+        // Flapping wings
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.lineTo(-140, -140 + wingFlap);
+        ctx.lineTo(-40, 20);
+        ctx.lineTo(140, -140 + wingFlap);
+        ctx.lineTo(50, 40);
+        ctx.closePath();
+        ctx.fill();
+        // Silhouette body + head
+        ctx.beginPath();
+        ctx.ellipse(0, 20, 75, 42, 0, 0, Math.PI * 2);
+        ctx.ellipse(-86, -16, 46, 26, -0.2, 0, Math.PI * 2);
+        ctx.fill();
+        // Glowing red eyes
+        ctx.fillStyle = '#ef4444';
+        ctx.beginPath();
+        ctx.arc(-98, -22, 6, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
     }
 
-    // Ground deck
-    ctx.fillStyle = this.bossDef.floorColor;
-    ctx.fillRect(-1600, GROUND_Y, ARENA_W + 3200, ARENA_H + 1000);
+    // Ground deck (bubbling molten LAVA floor on Metal Dragon!)
+    if (this.opts.stageId === 'metal_dragon') {
+      const lavaGrad = ctx.createLinearGradient(0, GROUND_Y, 0, ARENA_H + 140);
+      lavaGrad.addColorStop(0, '#fef08a');
+      lavaGrad.addColorStop(0.18, '#f97316');
+      lavaGrad.addColorStop(0.55, '#dc2626');
+      lavaGrad.addColorStop(1, '#7f1d1d');
+      ctx.fillStyle = lavaGrad;
+      ctx.fillRect(-1600, GROUND_Y, ARENA_W + 3200, ARENA_H + 1000);
 
-    // Thick comic top strip
-    ctx.fillStyle = this.bossDef.floorAccent;
-    ctx.fillRect(-1600, GROUND_Y, ARENA_W + 3200, 14);
-    ctx.strokeStyle = INK;
-    ctx.lineWidth = 5;
-    ctx.beginPath();
-    ctx.moveTo(-1600, GROUND_Y);
-    ctx.lineTo(ARENA_W + 1600, GROUND_Y);
-    ctx.stroke();
+      // Animated wave crest & glowing lava bubbles
+      ctx.fillStyle = '#fde047';
+      ctx.beginPath();
+      ctx.moveTo(-1600, GROUND_Y + 20);
+      for (let x = -1600; x <= ARENA_W + 1600; x += 64) {
+        const wy = GROUND_Y + Math.sin(this.bossAnim * 5 + x * 0.03) * 8;
+        ctx.lineTo(x, wy);
+      }
+      ctx.lineTo(ARENA_W + 1600, GROUND_Y + 28);
+      ctx.closePath();
+      ctx.fill();
 
-    // Subtle moving deck chevrons
-    ctx.fillStyle = 'rgba(255,255,255,0.08)';
-    for (let x = -1580; x < ARENA_W + 1580; x += 96) {
-      ctx.fillRect(x, GROUND_Y + 34, 46, 12);
+      for (let b = 0; b < 9; b++) {
+        const bx = ((b * 155 + this.bossAnim * 24) % ARENA_W);
+        const by = GROUND_Y + 18 + Math.sin(this.bossAnim * 4 + b * 1.9) * 14;
+        const br = 8 + Math.abs(Math.sin(this.bossAnim * 3 + b)) * 12;
+        ctx.fillStyle = '#fef08a';
+        ctx.strokeStyle = '#9a3412';
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.arc(bx, by, br, Math.PI, 0, false);
+        ctx.fill();
+        ctx.stroke();
+      }
+    } else {
+      ctx.fillStyle = this.bossDef.floorColor;
+      ctx.fillRect(-1600, GROUND_Y, ARENA_W + 3200, ARENA_H + 1000);
+
+      // Thick comic top strip
+      ctx.fillStyle = this.bossDef.floorAccent;
+      ctx.fillRect(-1600, GROUND_Y, ARENA_W + 3200, 14);
+      ctx.strokeStyle = INK;
+      ctx.lineWidth = 5;
+      ctx.beginPath();
+      ctx.moveTo(-1600, GROUND_Y);
+      ctx.lineTo(ARENA_W + 1600, GROUND_Y);
+      ctx.stroke();
+
+      // Subtle moving deck chevrons
+      ctx.fillStyle = 'rgba(255,255,255,0.08)';
+      for (let x = -1580; x < ARENA_W + 1580; x += 96) {
+        ctx.fillRect(x, GROUND_Y + 34, 46, 12);
+      }
     }
   }
 
@@ -3801,7 +4338,318 @@ export class BattleEngine {
 
     const bp = this.bossPhase;
 
-    if (this.opts.stageId === 'sky_baron') {
+    if (this.opts.stageId === 'veggie_gang') {
+      const drawDirtMound = (mx: number, my: number, width: number) => {
+        ctx.fillStyle = '#78350f';
+        ctx.strokeStyle = INK;
+        ctx.lineWidth = 4.5;
+        ctx.beginPath();
+        ctx.ellipse(mx, my, width, 28, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = '#a16207';
+        for (let i = -3; i <= 3; i++) {
+          ctx.beginPath();
+          ctx.arc(mx + i * (width * 0.24), my - 4 + Math.abs(i) * 3, 16 - Math.abs(i), 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+        }
+      };
+
+      if (bp === 1) {
+        // Phase 1: Angry Golden Potato bursting out of dirt (exact match to IMG_1961!)
+        const spitPush = this.veggieSpitAnim * 12;
+        ctx.save();
+        ctx.translate(0, 0);
+        // Thick arms with fists
+        ctx.strokeStyle = INK;
+        ctx.lineWidth = 18;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(-66, 20);
+        ctx.quadraticCurveTo(-116, 12, -112, 48);
+        ctx.moveTo(64, 20);
+        ctx.quadraticCurveTo(116, 16, 114, 52);
+        ctx.stroke();
+        ctx.strokeStyle = flash ? '#ffffff' : '#d4a13e';
+        ctx.lineWidth = 11;
+        ctx.stroke();
+        ctx.strokeStyle = INK;
+        ctx.lineWidth = 4.5;
+        // Fists
+        ctx.fillStyle = flash ? '#ffffff' : '#d4a13e';
+        ctx.beginPath();
+        ctx.arc(-112, 54, 18, 0, Math.PI * 2);
+        ctx.arc(114, 58, 18, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        // Tall lumpy golden-brown potato body
+        ctx.fillStyle = flash ? '#ffffff' : '#d4a13e';
+        ctx.beginPath();
+        ctx.moveTo(-78, 108);
+        ctx.bezierCurveTo(-100, 10, -78, -112, 0, -118);
+        ctx.bezierCurveTo(78, -116, 102, 10, 82, 108);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        // Speckles & bump creases
+        ctx.fillStyle = '#92400e';
+        for (const [sx, sy, sr] of [[-42, -74, 5], [38, -62, 6], [52, 8, 5], [-56, 36, 4.5], [14, -92, 4]]) {
+          ctx.beginPath();
+          ctx.arc(sx, sy, sr, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        // Fierce angry white eyes
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath();
+        ctx.ellipse(-34, -8, 22, 26, -0.1, 0, Math.PI * 2);
+        ctx.ellipse(22, -6, 22, 26, 0.1, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        // Black pie-cut pupils staring left at player!
+        ctx.fillStyle = INK;
+        ctx.beginPath();
+        ctx.ellipse(-42, -6, 7.5, 11.5, 0, 0, Math.PI * 2);
+        ctx.ellipse(14, -4, 7.5, 11.5, 0, 0, Math.PI * 2);
+        ctx.fill();
+        // Thick angry brows
+        ctx.strokeStyle = INK;
+        ctx.lineWidth = 6.5;
+        ctx.beginPath();
+        ctx.moveTo(-60, -34);
+        ctx.lineTo(-14, -18);
+        ctx.moveTo(46, -34);
+        ctx.lineTo(4, -18);
+        ctx.stroke();
+        ctx.lineWidth = 4.5;
+        // Gritted teeth / wide spit mouth
+        ctx.fillStyle = this.veggieSpitAnim > 0.2 ? '#450a0a' : '#ffffff';
+        ctx.beginPath();
+        ctx.roundRect(-50 - spitPush, 38, 72 + spitPush, 30 + spitPush * 0.4, 14);
+        ctx.fill();
+        ctx.stroke();
+        if (this.veggieSpitAnim <= 0.2) {
+          ctx.strokeStyle = INK;
+          ctx.lineWidth = 3;
+          ctx.beginPath();
+          ctx.moveTo(-28, 38);
+          ctx.lineTo(-28, 68);
+          ctx.moveTo(-6, 38);
+          ctx.lineTo(-6, 68);
+          ctx.stroke();
+        }
+        drawDirtMound(0, 112, 110);
+        ctx.restore();
+      } else if (bp === 2) {
+        // Phase 2: Crying Onion in center (exact match to IMG_1962!)
+        ctx.save();
+        // Gushing blue waterfall tear streams shooting skyward!
+        if (this.onionCrying && !isKo) {
+          for (const ex of [-34, 34]) {
+            ctx.fillStyle = '#38bdf8';
+            ctx.strokeStyle = '#0284c7';
+            ctx.lineWidth = 3;
+            ctx.beginPath();
+            ctx.moveTo(ex - 12, -26);
+            ctx.quadraticCurveTo(ex + (ex < 0 ? -90 : 90), -260 + Math.sin(this.bossAnim * 18) * 18, ex + (ex < 0 ? -240 : 240), -460);
+            ctx.lineTo(ex + (ex < 0 ? -180 : 180), -460);
+            ctx.quadraticCurveTo(ex + (ex < 0 ? -40 : 40), -240, ex + 12, -26);
+            ctx.closePath();
+            ctx.fill();
+            ctx.stroke();
+          }
+        }
+        ctx.strokeStyle = INK;
+        ctx.lineWidth = 4.5;
+        // Green leafy sprout on top
+        ctx.fillStyle = '#65a30d';
+        ctx.beginPath();
+        ctx.moveTo(-8, -110);
+        ctx.quadraticCurveTo(-24, -158, -12, -162);
+        ctx.lineTo(0, -130);
+        ctx.lineTo(10, -172);
+        ctx.lineTo(16, -128);
+        ctx.quadraticCurveTo(32, -156, 22, -110);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        // Pale golden-tan bulb body
+        ctx.fillStyle = flash ? '#ffffff' : '#f3c677';
+        ctx.beginPath();
+        ctx.moveTo(0, -122);
+        ctx.bezierCurveTo(64, -74, 118, -10, 96, 110);
+        ctx.lineTo(-96, 110);
+        ctx.bezierCurveTo(-118, -10, -64, -74, 0, -122);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        // Onion vertical skin stripes
+        ctx.strokeStyle = '#c28a39';
+        ctx.lineWidth = 3;
+        for (const sx of [-58, -32, 32, 58]) {
+          ctx.beginPath();
+          ctx.moveTo(0, -110);
+          ctx.quadraticCurveTo(sx * 1.4, -10, sx, 102);
+          ctx.stroke();
+        }
+        ctx.strokeStyle = INK;
+        ctx.lineWidth = 4.5;
+        // Rosy blushing cheeks
+        ctx.fillStyle = 'rgba(244, 63, 94, 0.52)';
+        ctx.beginPath();
+        ctx.ellipse(-52, 16, 22, 15, 0, 0, Math.PI * 2);
+        ctx.ellipse(52, 16, 22, 15, 0, 0, Math.PI * 2);
+        ctx.fill();
+        // Worried eyes
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath();
+        ctx.ellipse(-28, -22, 20, 26, 0.1, 0, Math.PI * 2);
+        ctx.ellipse(28, -22, 20, 26, -0.1, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = INK;
+        ctx.beginPath();
+        ctx.arc(-28, -20, 8, 0, Math.PI * 2);
+        ctx.arc(28, -20, 8, 0, Math.PI * 2);
+        ctx.fill();
+        // Purple button nose
+        ctx.fillStyle = '#9333ea';
+        ctx.beginPath();
+        ctx.ellipse(0, 6, 22, 14, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        // Nervous trembling mouth
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath();
+        ctx.roundRect(-34, 34, 68, 22, 10);
+        ctx.fill();
+        ctx.stroke();
+        // Curled anxious hands holding mouth
+        ctx.fillStyle = flash ? '#ffffff' : '#f3c677';
+        ctx.beginPath();
+        ctx.arc(-44, 54, 15, 0, Math.PI * 2);
+        ctx.arc(44, 54, 15, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        drawDirtMound(0, 114, 128);
+        ctx.restore();
+      } else {
+        // Phase 3: Giant Psychic Carrot with 3rd eye! (exact match to IMG_1965!)
+        ctx.save();
+        // Bushy green twin leaf crown
+        ctx.fillStyle = '#65a30d';
+        ctx.beginPath();
+        ctx.ellipse(-24, -142, 26, 36, -0.35, 0, Math.PI * 2);
+        ctx.ellipse(24, -142, 26, 36, 0.35, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        // Arms curving psychically around both sides clutching forehead
+        ctx.strokeStyle = INK;
+        ctx.lineWidth = 22;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(-70, -6);
+        ctx.bezierCurveTo(-162, -46, -138, -140, -32, -108);
+        ctx.moveTo(70, -6);
+        ctx.bezierCurveTo(162, -46, 138, -140, 32, -108);
+        ctx.stroke();
+        ctx.strokeStyle = flash ? '#ffffff' : '#f97316';
+        ctx.lineWidth = 13;
+        ctx.stroke();
+        ctx.strokeStyle = INK;
+        ctx.lineWidth = 4.5;
+
+        // Tall tapered bright orange carrot body
+        ctx.fillStyle = flash ? '#ffffff' : '#f97316';
+        ctx.beginPath();
+        ctx.moveTo(-92, -98);
+        ctx.quadraticCurveTo(0, -128, 92, -98);
+        ctx.lineTo(54, 175);
+        ctx.lineTo(-54, 175);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+        // Horizontal carrot texture ridges
+        ctx.strokeStyle = '#c2410c';
+        ctx.lineWidth = 3.5;
+        for (let ry = 46; ry <= 146; ry += 28) {
+          ctx.beginPath();
+          ctx.moveTo(-58 + (ry - 46) * 0.14, ry);
+          ctx.quadraticCurveTo(0, ry + 8, 58 - (ry - 46) * 0.14, ry);
+          ctx.stroke();
+        }
+        ctx.strokeStyle = INK;
+        ctx.lineWidth = 4.5;
+
+        // Wide spiraling hypnotic yellow eyes
+        ctx.fillStyle = '#fef08a';
+        ctx.beginPath();
+        ctx.ellipse(-30, -36, 22, 34, -0.18, 0, Math.PI * 2);
+        ctx.ellipse(30, -36, 22, 34, 0.18, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = INK;
+        ctx.beginPath();
+        ctx.arc(-26, -30, 8, 0, Math.PI * 2);
+        ctx.arc(26, -30, 8, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Huge maniacal toothy grin
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath();
+        ctx.moveTo(-66, -12);
+        ctx.quadraticCurveTo(0, 74, 66, -12);
+        ctx.quadraticCurveTo(0, 12, -66, -12);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+        ctx.strokeStyle = INK;
+        ctx.lineWidth = 3;
+        for (const tx of [-30, 0, 30]) {
+          ctx.beginPath();
+          ctx.moveTo(tx, 6);
+          ctx.lineTo(tx, 34);
+          ctx.stroke();
+        }
+
+        // PSYCHIC THIRD EYE on forehead!
+        const eyeGlow = this.carrotEyeWaiting ? 1 : this.carrotEyeGlow;
+        if (eyeGlow > 0.08) {
+          ctx.fillStyle = `rgba(250, 204, 21, ${0.4 * eyeGlow})`;
+          ctx.beginPath();
+          ctx.arc(0, -68, 34 + Math.sin(this.bossAnim * 20) * 6, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.fillStyle = eyeGlow > 0.3 ? '#fef08a' : '#f97316';
+        ctx.strokeStyle = INK;
+        ctx.lineWidth = 4;
+        ctx.beginPath();
+        ctx.ellipse(0, -68, 22, 13 * Math.max(0.25, eyeGlow), 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        if (eyeGlow > 0.25) {
+          ctx.fillStyle = '#06b6d4';
+          ctx.beginPath();
+          ctx.arc(0, -68, 8, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        drawDirtMound(0, 178, 124);
+        ctx.restore();
+      }
+      if (isKo) {
+        // Jump straight to KO overlay below!
+      } else {
+        ctx.restore();
+        return;
+      }
+    } else if (this.opts.stageId === 'sky_baron') {
       if (bp === 1) {
         // Phase 1: Classic Crimson Red Biplane with goggles & streaming scarf
         const propH = 26 + Math.abs(Math.sin(this.bossAnim * 48)) * 22;
@@ -4017,16 +4865,18 @@ export class BattleEngine {
         ctx.fill();
       }
     } else if (this.opts.stageId === 'volt_diva') {
-      // Phase 2/3 neon equalizer halo & plasma lightning wings
+      // Sculpted Rockstar Electric Diva with flowing synth-hair, leather jacket, skirt, microphone staff & floating hi-fi amps
+      const bob = Math.sin(this.bossAnim * 5.2) * 8;
+      // Phase 2/3 neon equalizer halo & crackling lightning wings
       if (bp >= 3) {
         for (const side of [-1, 1]) {
           ctx.fillStyle = '#facc15';
           ctx.beginPath();
-          ctx.moveTo(side * 68, -18);
-          ctx.lineTo(side * 168, -86 + pulse * 2.5);
-          ctx.lineTo(side * 134, 4);
-          ctx.lineTo(side * 162, 54);
-          ctx.lineTo(side * 64, 34);
+          ctx.moveTo(side * 42, -24 + bob);
+          ctx.lineTo(side * 168, -104 + pulse * 2.5);
+          ctx.lineTo(side * 132, -8 + bob);
+          ctx.lineTo(side * 172, 46);
+          ctx.lineTo(side * 58, 28 + bob);
           ctx.closePath();
           ctx.fill();
           ctx.stroke();
@@ -4035,345 +4885,799 @@ export class BattleEngine {
       if (bp >= 2) {
         ctx.save();
         ctx.strokeStyle = bp === 3 ? '#facc15' : '#22d3ee';
-        ctx.lineWidth = 7;
-        ctx.setLineDash([14, 10]);
+        ctx.lineWidth = 6;
+        ctx.setLineDash([16, 10]);
         ctx.beginPath();
-        ctx.arc(0, 0, 106 + pulse * 0.6, this.bossAnim * 2, this.bossAnim * 2 + Math.PI * 2);
+        ctx.arc(0, -18 + bob, 112 + pulse * 0.5, this.bossAnim * 2.1, this.bossAnim * 2.1 + Math.PI * 2);
         ctx.stroke();
         ctx.setLineDash([]);
         ctx.restore();
       }
-      // Twin floating speaker wings
+      // Twin floating hi-fi amp speakers with bass cones
       for (const side of [-1, 1]) {
         ctx.save();
-        ctx.translate(side * (bp >= 2 ? 116 : 106), Math.sin(this.bossAnim * 6 + side) * 14);
-        ctx.fillStyle = flash ? '#ffffff' : bp >= 3 ? '#3b0764' : '#1e293b';
+        ctx.translate(side * (bp >= 2 ? 124 : 112), -6 + Math.sin(this.bossAnim * 6 + side) * 14);
+        ctx.rotate(side * -0.14);
+        ctx.fillStyle = flash ? '#ffffff' : '#0f172a';
         ctx.beginPath();
-        ctx.roundRect(-28, -42, 56, 84, 14);
+        ctx.moveTo(-26, -40);
+        ctx.lineTo(26, -48);
+        ctx.lineTo(30, 44);
+        ctx.lineTo(-24, 38);
+        ctx.closePath();
         ctx.fill();
         ctx.stroke();
-        ctx.fillStyle = bp >= 3 ? '#facc15' : '#22d3ee';
+        ctx.fillStyle = bp >= 3 ? '#facc15' : '#ec4899';
         ctx.beginPath();
-        ctx.arc(0, -14, 14 + pulse * 0.3, 0, Math.PI * 2);
-        ctx.arc(0, 18, 12 + pulse * 0.3, 0, Math.PI * 2);
+        ctx.arc(2, -16, 14 + pulse * 0.25, 0, Math.PI * 2);
+        ctx.arc(2, 18, 11 + pulse * 0.25, 0, Math.PI * 2);
         ctx.fill();
+        ctx.stroke();
         ctx.restore();
       }
-      // Speaker crown
+      // Sweeping jagged punk synth-hair behind head
+      ctx.fillStyle = flash ? '#ffffff' : bp >= 3 ? '#7c3aed' : '#db2777';
+      ctx.beginPath();
+      ctx.moveTo(-58, -54 + bob);
+      ctx.quadraticCurveTo(-98, -110 + bob, -44, -124 + bob);
+      ctx.lineTo(-14, -148 + bob);
+      ctx.lineTo(18, -122 + bob);
+      ctx.lineTo(68, -138 + bob);
+      ctx.quadraticCurveTo(96, -86 + bob, 64, -30 + bob);
+      ctx.quadraticCurveTo(88, 16 + bob, 48, 34 + bob);
+      ctx.lineTo(-44, 24 + bob);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      // Pleated neon stage skirt & boots
       ctx.fillStyle = flash ? '#ffffff' : bp >= 3 ? '#facc15' : '#ec4899';
       ctx.beginPath();
-      ctx.roundRect(-72, -108, 144, 34, 12);
+      ctx.moveTo(-36, 48 + bob);
+      ctx.lineTo(-70, 108 + bob);
+      ctx.lineTo(-22, 100 + bob);
+      ctx.lineTo(0, 116 + bob);
+      ctx.lineTo(24, 100 + bob);
+      ctx.lineTo(70, 108 + bob);
+      ctx.lineTo(36, 48 + bob);
+      ctx.closePath();
       ctx.fill();
       ctx.stroke();
-      // Main head/torso disc
-      ctx.fillStyle = flash ? '#ffffff' : bp === 2 ? '#db2777' : bp === 3 ? '#7c3aed' : '#f472b6';
-      ctx.beginPath();
-      ctx.arc(0, 0, 74 + pulse * 0.4, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
-      // Glowing cyber visor
+      // Platform boots
       ctx.fillStyle = '#0f172a';
       ctx.beginPath();
-      ctx.roundRect(-56, -24, 92, 34, 16);
+      ctx.roundRect(-34, 104 + bob, 26, 26, 8);
+      ctx.roundRect(10, 104 + bob, 26, 26, 8);
+      ctx.fill();
+      ctx.stroke();
+      // Sculpted torso / leather star jacket
+      ctx.fillStyle = flash ? '#ffffff' : '#1e293b';
+      ctx.beginPath();
+      ctx.moveTo(-42, -6 + bob);
+      ctx.quadraticCurveTo(-48, 30 + bob, -32, 54 + bob);
+      ctx.lineTo(32, 54 + bob);
+      ctx.quadraticCurveTo(48, 30 + bob, 42, -6 + bob);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      // Lightning stripe on jacket
+      ctx.fillStyle = bp >= 3 ? '#facc15' : '#22d3ee';
+      ctx.beginPath();
+      ctx.moveTo(-8, 0 + bob);
+      ctx.lineTo(14, 0 + bob);
+      ctx.lineTo(2, 22 + bob);
+      ctx.lineTo(18, 22 + bob);
+      ctx.lineTo(-10, 50 + bob);
+      ctx.lineTo(-4, 28 + bob);
+      ctx.lineTo(-18, 28 + bob);
+      ctx.closePath();
+      ctx.fill();
+      // Rubber-hose arms + Microphone staff in left hand!
+      ctx.strokeStyle = INK;
+      ctx.lineWidth = 14;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(-36, 8 + bob);
+      ctx.quadraticCurveTo(-82, 4 + bob, -88, -28 + bob);
+      ctx.moveTo(36, 8 + bob);
+      ctx.quadraticCurveTo(78, 12 + bob, 72, -16 + bob);
+      ctx.stroke();
+      ctx.strokeStyle = '#f8fafc';
+      ctx.lineWidth = 7;
+      ctx.stroke();
+      ctx.strokeStyle = INK;
+      ctx.lineWidth = 4.5;
+      // Gloved hands
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.arc(-88, -30 + bob, 14, 0, Math.PI * 2);
+      ctx.arc(72, -18 + bob, 14, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      // Star microphone
+      ctx.strokeStyle = '#94a3b8';
+      ctx.lineWidth = 6;
+      ctx.beginPath();
+      ctx.moveTo(-98, -76 + bob);
+      ctx.lineTo(-78, 20 + bob);
+      ctx.stroke();
+      ctx.strokeStyle = INK;
+      ctx.lineWidth = 4;
+      ctx.fillStyle = bp >= 3 ? '#facc15' : '#22d3ee';
+      ctx.beginPath();
+      ctx.arc(-100, -82 + bob, 15, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      // Expressive face head
+      ctx.fillStyle = flash ? '#ffffff' : '#fde68a';
+      ctx.beginPath();
+      ctx.ellipse(0, -48 + bob, 48, 46, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      // Star-studded headband crown
+      ctx.fillStyle = bp >= 3 ? '#facc15' : '#22d3ee';
+      ctx.beginPath();
+      ctx.moveTo(-48, -68 + bob);
+      ctx.lineTo(0, -104 + bob);
+      ctx.lineTo(48, -68 + bob);
+      ctx.lineTo(36, -60 + bob);
+      ctx.lineTo(-36, -60 + bob);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      // Retro cartoon sunglasses / star visor
+      ctx.fillStyle = '#0f172a';
+      ctx.beginPath();
+      ctx.moveTo(-46, -54 + bob);
+      ctx.lineTo(-8, -46 + bob);
+      ctx.lineTo(-14, -28 + bob);
+      ctx.lineTo(-42, -34 + bob);
+      ctx.closePath();
+      ctx.moveTo(46, -54 + bob);
+      ctx.lineTo(8, -46 + bob);
+      ctx.lineTo(14, -28 + bob);
+      ctx.lineTo(42, -34 + bob);
+      ctx.closePath();
       ctx.fill();
       ctx.stroke();
       ctx.fillStyle = bp >= 3 ? '#facc15' : '#22d3ee';
-      ctx.fillRect(-44, -12, 28, 10);
-      ctx.fillRect(0, -12, 24, 10);
-      // Grin
-      ctx.strokeStyle = '#ffffff';
-      ctx.lineWidth = 4;
+      ctx.fillRect(-36, -46 + bob, 18, 7);
+      ctx.fillRect(18, -46 + bob, 18, 7);
+      // Wide singing rockstar grin
+      ctx.fillStyle = '#881337';
       ctx.beginPath();
-      ctx.arc(-8, 18, 22, 0.15 * Math.PI, 0.85 * Math.PI);
+      ctx.moveTo(-22, -22 + bob);
+      ctx.quadraticCurveTo(0, -2 + bob, 22, -22 + bob);
+      ctx.quadraticCurveTo(0, -18 + bob, -22, -22 + bob);
+      ctx.fill();
       ctx.stroke();
     } else if (this.opts.stageId === 'chrono_titan') {
-      // Rotating golden gear halo (doubles in Phase 2+!)
+      // Articulated Clockwork Brass Knight with exposed clock-face chest, shoulder pauldrons & piston fists
+      // Rotating golden gear halo behind shoulders
       ctx.save();
-      ctx.rotate(this.bossAnim * (bp >= 2 ? 1.5 : 0.8));
+      ctx.rotate(this.bossAnim * (bp >= 2 ? 1.7 : 0.85));
       ctx.fillStyle = flash ? '#ffffff' : bp >= 3 ? '#ef4444' : '#fbbf24';
-      this.drawGearShape(ctx, 0, -25, bp >= 2 ? 132 : 118, 12);
+      this.drawGearShape(ctx, 0, -22, bp >= 2 ? 142 : 124, 14);
       ctx.restore();
       if (bp >= 2) {
-        // Twin orbiting shoulder mini-gears
         for (const side of [-1, 1]) {
           ctx.save();
-          ctx.translate(side * 124, -46);
-          ctx.rotate(-this.bossAnim * 2.5 * side);
+          ctx.translate(side * 130, -56);
+          ctx.rotate(-this.bossAnim * 2.6 * side);
           ctx.fillStyle = '#f59e0b';
           this.drawGearShape(ctx, 0, 0, 42, 8);
           ctx.restore();
         }
       }
-      // Massive armor shoulders
-      ctx.fillStyle = flash ? '#ffffff' : bp >= 3 ? '#9a3412' : '#f59e0b';
+      // Heavy piston legs / mechanical pedestal
+      ctx.fillStyle = '#475569';
       ctx.beginPath();
-      ctx.roundRect(-108, -76, 216, 158, 28);
+      ctx.moveTo(-58, 76);
+      ctx.lineTo(-78, 126);
+      ctx.lineTo(-22, 126);
+      ctx.lineTo(-16, 76);
+      ctx.closePath();
+      ctx.moveTo(58, 76);
+      ctx.lineTo(78, 126);
+      ctx.lineTo(22, 126);
+      ctx.lineTo(16, 76);
+      ctx.closePath();
       ctx.fill();
       ctx.stroke();
-      // Reactor chest core
-      ctx.fillStyle = '#0f172a';
+      // Articulated rubber-hose piston arms with massive brass gauntlets
+      const armSwing = Math.sin(this.bossAnim * 4.2) * 14;
+      for (const side of [-1, 1]) {
+        ctx.strokeStyle = INK;
+        ctx.lineWidth = 22;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(side * 78, -28);
+        ctx.quadraticCurveTo(side * 126, 4 + armSwing * side, side * 116, 54 - armSwing * side * 0.5);
+        ctx.stroke();
+        ctx.strokeStyle = '#94a3b8';
+        ctx.lineWidth = 12;
+        ctx.stroke();
+        ctx.strokeStyle = INK;
+        ctx.lineWidth = 5;
+        // Giant brass fist gauntlet
+        ctx.fillStyle = flash ? '#ffffff' : bp >= 3 ? '#dc2626' : '#f59e0b';
+        ctx.beginPath();
+        ctx.ellipse(side * 116, 58 - armSwing * side * 0.5, 28, 24, side * 0.25, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        // Rounded riveted shoulder pauldrons
+        ctx.fillStyle = flash ? '#ffffff' : bp >= 3 ? '#991b1b' : '#d97706';
+        ctx.beginPath();
+        ctx.ellipse(side * 82, -38, 42, 34, side * 0.3, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      }
+      // Sculpted hourglass knight cuirass torso (no boxy rect!)
+      ctx.fillStyle = flash ? '#ffffff' : bp >= 3 ? '#7f1d1d' : '#b45309';
       ctx.beginPath();
-      ctx.arc(-10, 12, 42, 0, Math.PI * 2);
+      ctx.moveTo(-78, -56);
+      ctx.quadraticCurveTo(0, -80, 78, -56);
+      ctx.quadraticCurveTo(96, 12, 58, 82);
+      ctx.quadraticCurveTo(0, 102, -58, 82);
+      ctx.quadraticCurveTo(-96, 12, -78, -56);
+      ctx.closePath();
       ctx.fill();
       ctx.stroke();
-      ctx.fillStyle = bp === 3 ? '#ef4444' : bp === 2 ? '#facc15' : '#38bdf8';
+      // Exposed spinning brass pocket-watch clock face in chest!
+      ctx.fillStyle = '#fef3c7';
       ctx.beginPath();
-      ctx.arc(-10, 12, 28 + pulse * 0.5, 0, Math.PI * 2);
+      ctx.arc(0, 12, 50, 0, Math.PI * 2);
       ctx.fill();
-      // Head dome (spiky overdrive crown in Phase 3!)
+      ctx.stroke();
+      // Clock ticks
+      ctx.strokeStyle = INK;
+      ctx.lineWidth = 3.5;
+      for (let i = 0; i < 12; i++) {
+        const a = (i / 12) * Math.PI * 2;
+        ctx.beginPath();
+        ctx.moveTo(Math.cos(a) * 38, 12 + Math.sin(a) * 38);
+        ctx.lineTo(Math.cos(a) * 46, 12 + Math.sin(a) * 46);
+        ctx.stroke();
+      }
+      // Spinning clock hands
+      ctx.strokeStyle = bp >= 3 ? '#dc2626' : '#0f172a';
+      ctx.lineWidth = 6;
+      ctx.beginPath();
+      ctx.moveTo(0, 12);
+      ctx.lineTo(Math.cos(this.bossAnim * 3.2) * 30, 12 + Math.sin(this.bossAnim * 3.2) * 30);
+      ctx.moveTo(0, 12);
+      ctx.lineTo(Math.cos(this.bossAnim * 0.7) * 22, 12 + Math.sin(this.bossAnim * 0.7) * 22);
+      ctx.stroke();
+      ctx.strokeStyle = INK;
+      ctx.lineWidth = 5;
+      // Domed brass knight helmet with feathered crest
       ctx.fillStyle = flash ? '#ffffff' : bp >= 3 ? '#facc15' : '#cbd5e1';
       ctx.beginPath();
-      ctx.roundRect(-48, -122, 96, 56, 18);
+      ctx.arc(0, -86, 48, Math.PI * 0.88, Math.PI * 2.12);
+      ctx.lineTo(44, -64);
+      ctx.quadraticCurveTo(0, -50, -44, -64);
+      ctx.closePath();
       ctx.fill();
       ctx.stroke();
-      if (bp >= 3) {
-        for (const sx of [-30, 0, 30]) {
-          ctx.fillStyle = '#ef4444';
-          ctx.beginPath();
-          ctx.moveTo(sx - 12, -122);
-          ctx.lineTo(sx, -158);
-          ctx.lineTo(sx + 12, -122);
-          ctx.closePath();
-          ctx.fill();
-          ctx.stroke();
-        }
-      }
+      // Winding key / overdrive spikes on helmet
       ctx.fillStyle = bp >= 3 ? '#ef4444' : '#facc15';
-      ctx.fillRect(-36, -100, 26, 12);
-      ctx.fillRect(6, -100, 26, 12);
+      ctx.beginPath();
+      ctx.moveTo(-16, -130);
+      ctx.lineTo(0, -166);
+      ctx.lineTo(16, -130);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      // Glowing eye slits
+      ctx.fillStyle = '#0f172a';
+      ctx.beginPath();
+      ctx.moveTo(-36, -90);
+      ctx.lineTo(-4, -82);
+      ctx.lineTo(-8, -70);
+      ctx.lineTo(-34, -76);
+      ctx.closePath();
+      ctx.moveTo(36, -90);
+      ctx.lineTo(4, -82);
+      ctx.lineTo(8, -70);
+      ctx.lineTo(34, -76);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = bp >= 3 ? '#ef4444' : '#38bdf8';
+      ctx.beginPath();
+      ctx.arc(-20, -80, 6, 0, Math.PI * 2);
+      ctx.arc(20, -80, 6, 0, Math.PI * 2);
+      ctx.fill();
     } else if (this.opts.stageId === 'nitro_kraken') {
-      // Waving tentacles (bio-plasma cyan glow in Phase 3!)
-      for (let t = 0; t < (bp >= 2 ? 5 : 4); t++) {
-        const tx = -98 + t * (bp >= 2 ? 46 : 52);
-        const wave = Math.sin(this.bossAnim * (bp >= 3 ? 6 : 4) + t * 1.1) * 26;
+      // Bulbous Squid Captain with pirate bicorne cap, chrome turbo jet-pipes & suction-cupped waving tentacles!
+      // Twin chrome turbo jet-pipes spraying steam on back
+      for (const side of [-1, 1]) {
+        ctx.fillStyle = '#64748b';
+        ctx.beginPath();
+        ctx.moveTo(side * 58, -56);
+        ctx.lineTo(side * 110, -112);
+        ctx.lineTo(side * 124, -92);
+        ctx.lineTo(side * 78, -26);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+        // Nitro exhaust flame
+        ctx.fillStyle = bp >= 3 ? '#22d3ee' : '#facc15';
+        ctx.beginPath();
+        ctx.arc(side * 122, -108 + Math.sin(this.bossAnim * 18 + side) * 6, 14 + pulse * 0.4, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      // Waving articulated tentacles with glowing suction cups!
+      const tCount = bp >= 2 ? 6 : 5;
+      for (let t = 0; t < tCount; t++) {
+        const tx = -94 + (t / (tCount - 1)) * 188;
+        const wave = Math.sin(this.bossAnim * (bp >= 3 ? 6.2 : 4.2) + t * 1.15) * 32;
+        const endX = tx - wave * 0.85;
         ctx.strokeStyle = INK;
         ctx.lineWidth = 30;
         ctx.lineCap = 'round';
         ctx.beginPath();
-        ctx.moveTo(tx, 34);
-        ctx.quadraticCurveTo(tx + wave, 95, tx - wave * 0.7, 145);
+        ctx.moveTo(tx * 0.72, 34);
+        ctx.bezierCurveTo(tx + wave, 78, tx - wave * 0.5, 118, endX, 148);
         ctx.stroke();
-        ctx.strokeStyle = flash ? '#ffffff' : bp >= 3 ? '#22d3ee' : t % 2 === 0 ? '#ef4444' : '#14b8a6';
+        ctx.strokeStyle = flash ? '#ffffff' : bp >= 3 ? '#06b6d4' : t % 2 === 0 ? '#dc2626' : '#0f766e';
         ctx.lineWidth = 20;
         ctx.stroke();
+        // Little white suction cups along tentacle
+        ctx.fillStyle = '#fef3c7';
+        ctx.beginPath();
+        ctx.arc(tx * 0.85 + wave * 0.35, 76, 5.5, 0, Math.PI * 2);
+        ctx.arc(tx - wave * 0.25, 112, 5, 0, Math.PI * 2);
+        ctx.fill();
       }
       ctx.lineWidth = 5;
       ctx.strokeStyle = INK;
-      // Golden anchor horns in Phase 2+
-      if (bp >= 2) {
-        ctx.fillStyle = '#facc15';
-        for (const side of [-1, 1]) {
-          ctx.beginPath();
-          ctx.moveTo(side * 42, -90);
-          ctx.lineTo(side * 98, -142);
-          ctx.lineTo(side * 72, -62);
-          ctx.closePath();
-          ctx.fill();
-          ctx.stroke();
-        }
-      }
-      // Mantle head
+      // Bulbous teardrop squid mantle
       ctx.fillStyle = flash ? '#ffffff' : bp === 3 ? '#0e7490' : bp === 2 ? '#b91c1c' : '#ef4444';
       ctx.beginPath();
-      ctx.ellipse(0, -14, 88, 96, 0, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
-      // Goggles visor
-      ctx.fillStyle = '#0f172a';
-      ctx.beginPath();
-      ctx.roundRect(-72, -36, 118, 42, 20);
-      ctx.fill();
-      ctx.stroke();
-      ctx.fillStyle = bp >= 3 ? '#facc15' : '#2dd4bf';
-      ctx.beginPath();
-      ctx.roundRect(-60, -26, 40, 22, 10);
-      ctx.roundRect(-10, -26, 42, 22, 10);
-      ctx.fill();
-      // Grin teeth
-      ctx.fillStyle = '#ffffff';
-      ctx.beginPath();
-      ctx.roundRect(-48, 22, 74, 22, 8);
-      ctx.fill();
-      ctx.stroke();
-    } else if (this.opts.stageId === 'neon_clown') {
-      // Phase 2 spinning neon unicycle wheel beneath clown!
-      if (bp >= 2) {
-        ctx.save();
-        ctx.translate(0, 104);
-        ctx.rotate(this.bossAnim * 5);
-        ctx.strokeStyle = bp === 3 ? '#f43f5e' : '#22d3ee';
-        ctx.lineWidth = 10;
-        ctx.beginPath();
-        ctx.arc(0, 0, 48, 0, Math.PI * 2);
-        ctx.stroke();
-        ctx.beginPath();
-        ctx.moveTo(-48, 0);
-        ctx.lineTo(48, 0);
-        ctx.moveTo(0, -48);
-        ctx.lineTo(0, 48);
-        ctx.stroke();
-        ctx.restore();
-      }
-      // Phase 3 giant rainbow spiked jester collar!
-      if (bp >= 3) {
-        for (let i = 0; i < 6; i++) {
-          const ang = (i / 6) * Math.PI * 2 + this.bossAnim * 1.4;
-          ctx.fillStyle = i % 2 === 0 ? '#ec4899' : '#facc15';
-          ctx.beginPath();
-          ctx.moveTo(Math.cos(ang - 0.25) * 76, Math.sin(ang - 0.25) * 76);
-          ctx.lineTo(Math.cos(ang) * 124, Math.sin(ang) * 124);
-          ctx.lineTo(Math.cos(ang + 0.25) * 76, Math.sin(ang + 0.25) * 76);
-          ctx.closePath();
-          ctx.fill();
-          ctx.stroke();
-        }
-      }
-      // Tall carnival hat
-      ctx.fillStyle = flash ? '#ffffff' : bp >= 3 ? '#a855f7' : '#facc15';
-      ctx.beginPath();
-      ctx.moveTo(-78, -28);
-      ctx.lineTo(0, -124 + pulse);
-      ctx.lineTo(78, -28);
+      ctx.moveTo(-78, 44);
+      ctx.bezierCurveTo(-110, -28, -94, -108, 0, -112);
+      ctx.bezierCurveTo(94, -108, 110, -28, 78, 44);
+      ctx.quadraticCurveTo(0, 74, -78, 44);
       ctx.closePath();
       ctx.fill();
       ctx.stroke();
-      ctx.fillStyle = '#22d3ee';
+      // Captain's Aviator / Pirate Bicorne Hat with skull badge!
+      ctx.fillStyle = '#0f172a';
       ctx.beginPath();
-      ctx.arc(0, -124 + pulse, 18, 0, Math.PI * 2);
+      ctx.moveTo(-108, -72);
+      ctx.quadraticCurveTo(0, -158, 108, -72);
+      ctx.quadraticCurveTo(0, -54, -108, -72);
+      ctx.closePath();
       ctx.fill();
       ctx.stroke();
-      ctx.fillStyle = flash ? '#ffffff' : bp >= 3 ? '#f5d0fe' : '#fef3c7';
+      ctx.fillStyle = '#facc15';
       ctx.beginPath();
-      ctx.arc(0, 4, 82, 0, Math.PI * 2);
+      ctx.arc(0, -96, 15, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
-      ctx.fillStyle = bp >= 3 ? '#ef4444' : '#0e1117';
+      // Expressive fierce Cuphead pie-cut eyes
+      ctx.fillStyle = '#ffffff';
       ctx.beginPath();
-      ctx.arc(-28, -8, 12, 0, Math.PI * 2);
-      ctx.arc(24, -8, 12, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = '#ef4444';
-      ctx.beginPath();
-      ctx.arc(-2, 16, 18, 0, Math.PI * 2);
+      ctx.ellipse(-34, -14, 24, 30, -0.1, 0, Math.PI * 2);
+      ctx.ellipse(26, -14, 24, 30, 0.1, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
-      ctx.strokeStyle = '#ec4899';
+      ctx.fillStyle = INK;
+      ctx.beginPath();
+      ctx.ellipse(-40, -12, 8.5, 13, 0, 0, Math.PI * 2);
+      ctx.ellipse(20, -12, 8.5, 13, 0, 0, Math.PI * 2);
+      ctx.fill();
+      // Furious brow crease
       ctx.lineWidth = 7;
       ctx.beginPath();
-      ctx.arc(-2, 22, 34, 0.15 * Math.PI, 0.85 * Math.PI);
+      ctx.moveTo(-64, -44);
+      ctx.lineTo(-10, -28);
+      ctx.moveTo(56, -44);
+      ctx.lineTo(4, -28);
       ctx.stroke();
-    } else if (this.opts.stageId === 'magma_golem') {
-      // Phase 3 obsidian volcano chimney horns erupting orange fire!
-      if (bp >= 3) {
-        for (const side of [-1, 1]) {
-          ctx.fillStyle = '#f97316';
-          ctx.beginPath();
-          ctx.arc(side * 66, -126 + Math.sin(this.bossAnim * 12 + side) * 10, 24, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.fillStyle = '#1c1917';
-          ctx.fillRect(side * 66 - 22, -124, 44, 38);
-          ctx.strokeRect(side * 66 - 22, -124, 44, 38);
-        }
-      }
-      // Volcanic Stone & Lava Golem body
-      ctx.fillStyle = flash ? '#ffffff' : bp >= 3 ? '#1c1917' : '#334155';
+      ctx.lineWidth = 5;
+      // Snarling captain mouth with gold tooth
+      ctx.fillStyle = '#450a0a';
       ctx.beginPath();
-      ctx.roundRect(-108, -90, 216, 178, 30);
+      ctx.ellipse(-4, 26, 36, 18, 0, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
-      // Shoulder lava boulders in Phase 2+
-      if (bp >= 2) {
-        ctx.fillStyle = '#ea580c';
+      ctx.fillStyle = '#facc15';
+      ctx.fillRect(-16, 14, 14, 11);
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(-2, 14, 14, 11);
+    } else if (this.opts.stageId === 'neon_clown') {
+      // Lively Carnival Jester riding a detailed unicycle with juggling hands, ruff collar & jingling twin-horn hat
+      const pedalAng = this.bossAnim * 5.2;
+      // Unicycle fork, wheel & pedaling shoes
+      ctx.save();
+      ctx.translate(0, 108);
+      ctx.strokeStyle = '#64748b';
+      ctx.lineWidth = 9;
+      ctx.beginPath();
+      ctx.moveTo(0, -48);
+      ctx.lineTo(0, 0);
+      ctx.stroke();
+      ctx.save();
+      ctx.rotate(pedalAng);
+      ctx.strokeStyle = INK;
+      ctx.lineWidth = 14;
+      ctx.beginPath();
+      ctx.arc(0, 0, 44, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.strokeStyle = bp === 3 ? '#f43f5e' : '#22d3ee';
+      ctx.lineWidth = 7;
+      ctx.stroke();
+      ctx.lineWidth = 4;
+      ctx.strokeStyle = '#facc15';
+      for (let s = 0; s < 4; s++) {
+        const a = (s * Math.PI) / 2;
         ctx.beginPath();
-        ctx.arc(-114, -46, 36, 0, Math.PI * 2);
-        ctx.arc(114, -46, 36, 0, Math.PI * 2);
+        ctx.moveTo(-Math.cos(a) * 40, -Math.sin(a) * 40);
+        ctx.lineTo(Math.cos(a) * 40, Math.sin(a) * 40);
+        ctx.stroke();
+      }
+      ctx.restore();
+      // Giant red clown shoes on pedals
+      for (const side of [-1, 1]) {
+        const px = Math.cos(pedalAng + (side > 0 ? Math.PI : 0)) * 24;
+        const py = Math.sin(pedalAng + (side > 0 ? Math.PI : 0)) * 24;
+        ctx.fillStyle = '#dc2626';
+        ctx.strokeStyle = INK;
+        ctx.lineWidth = 4.5;
+        ctx.beginPath();
+        ctx.ellipse(px - 8, py + 4, 24, 13, 0, 0, Math.PI * 2);
         ctx.fill();
         ctx.stroke();
       }
-      // Glowing magma fissures
-      ctx.strokeStyle = bp >= 3 ? '#facc15' : '#f97316';
-      ctx.lineWidth = bp >= 2 ? 13 : 10;
+      ctx.restore();
+      // Striped carnival jester torso & ruffled collar
+      ctx.strokeStyle = INK;
+      ctx.lineWidth = 5;
+      ctx.fillStyle = flash ? '#ffffff' : bp >= 3 ? '#9333ea' : '#0284c7';
       ctx.beginPath();
-      ctx.moveTo(-64, -76);
+      ctx.moveTo(-36, 18);
+      ctx.quadraticCurveTo(-56, 62, -26, 78);
+      ctx.lineTo(26, 78);
+      ctx.quadraticCurveTo(56, 62, 36, 18);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      // Pom-pom buttons
+      ctx.fillStyle = '#facc15';
+      ctx.beginPath();
+      ctx.arc(0, 40, 8, 0, Math.PI * 2);
+      ctx.arc(0, 62, 8, 0, Math.PI * 2);
+      ctx.fill();
+      // Rubber-hose juggling arms & white gloves
+      const jHandY = Math.sin(this.bossAnim * 7.5) * 18;
+      for (const side of [-1, 1]) {
+        ctx.strokeStyle = INK;
+        ctx.lineWidth = 14;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(side * 38, 30);
+        ctx.quadraticCurveTo(side * 96, 18, side * 98, -14 + jHandY * side);
+        ctx.stroke();
+        ctx.strokeStyle = side < 0 ? '#facc15' : '#ec4899';
+        ctx.lineWidth = 7;
+        ctx.stroke();
+        ctx.strokeStyle = INK;
+        ctx.lineWidth = 4.5;
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath();
+        ctx.arc(side * 98, -16 + jHandY * side, 16, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        // Floating juggling ball above hand
+        ctx.fillStyle = side < 0 ? '#22d3ee' : '#f43f5e';
+        ctx.beginPath();
+        ctx.arc(side * 102, -62 - jHandY * side, 13, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      }
+      // Scalloped giant ruff jester collar
+      ctx.fillStyle = bp >= 3 ? '#facc15' : '#ec4899';
+      for (let i = -3; i <= 3; i++) {
+        ctx.beginPath();
+        ctx.arc(i * 18, 22 + Math.abs(i) * 3, 18, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      }
+      // Twin-pronged floppy jester hat with golden bells!
+      for (const side of [-1, 1]) {
+        ctx.fillStyle = side < 0 ? '#ec4899' : '#facc15';
+        ctx.beginPath();
+        ctx.moveTo(side * 8, -72);
+        ctx.quadraticCurveTo(side * 78, -148 + pulse * 1.4, side * 114, -76 + pulse);
+        ctx.quadraticCurveTo(side * 68, -96, side * 48, -56);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = '#22d3ee';
+        ctx.beginPath();
+        ctx.arc(side * 114, -74 + pulse, 15, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      }
+      // Sculpted pear-shaped clown face
+      ctx.fillStyle = flash ? '#ffffff' : '#fef9c7';
+      ctx.beginPath();
+      ctx.ellipse(0, -28, 56, 52, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      // Mischievous cartoon eyes
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.ellipse(-24, -40, 14, 20, -0.1, 0, Math.PI * 2);
+      ctx.ellipse(24, -40, 14, 20, 0.1, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = bp >= 3 ? '#dc2626' : INK;
+      ctx.beginPath();
+      ctx.arc(-28, -38, 6.5, 0, Math.PI * 2);
+      ctx.arc(20, -38, 6.5, 0, Math.PI * 2);
+      ctx.fill();
+      // Big honking crimson nose
+      ctx.fillStyle = '#ef4444';
+      ctx.beginPath();
+      ctx.arc(-2, -16, 17, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      // Wild grin across cheeks
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.moveTo(-40, -2);
+      ctx.quadraticCurveTo(0, 34, 40, -2);
+      ctx.quadraticCurveTo(0, 12, -40, -2);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    } else if (this.opts.stageId === 'magma_golem') {
+      // Sculpted Jagged Volcanic Crag Titan with erupting lava crown, floating boulder fists & glowing furnace jaw (NO boxy rect!)
+      const hover = Math.sin(this.bossAnim * 3.8) * 10;
+      // Erupting lava geyser plumes from volcano shoulders in Phase 2+
+      if (bp >= 2) {
+        for (const side of [-1, 1]) {
+          ctx.fillStyle = bp >= 3 ? '#facc15' : '#f97316';
+          ctx.beginPath();
+          ctx.arc(side * 72, -124 + Math.sin(this.bossAnim * 12 + side) * 14, 22 + pulse * 0.4, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+      // Floating jagged molten boulder fists connected by lava veins!
+      for (const side of [-1, 1]) {
+        const fy = 18 + Math.sin(this.bossAnim * 4.6 + side) * 20;
+        ctx.strokeStyle = '#f97316';
+        ctx.lineWidth = 10;
+        ctx.beginPath();
+        ctx.moveTo(side * 72, -20 + hover);
+        ctx.lineTo(side * 128, fy);
+        ctx.stroke();
+        ctx.strokeStyle = INK;
+        ctx.lineWidth = 5;
+        ctx.fillStyle = flash ? '#ffffff' : bp >= 3 ? '#1c1917' : '#334155';
+        ctx.beginPath();
+        ctx.moveTo(side * 100, fy - 34);
+        ctx.lineTo(side * 148, fy - 24);
+        ctx.lineTo(side * 158, fy + 16);
+        ctx.lineTo(side * 124, fy + 38);
+        ctx.lineTo(side * 94, fy + 18);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+        // Glowing knuckle crack
+        ctx.fillStyle = '#facc15';
+        ctx.beginPath();
+        ctx.arc(side * 128, fy + 2, 10, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      // Sculpted angular obsidian-crag body silhouette
+      ctx.save();
+      ctx.translate(0, hover);
+      ctx.fillStyle = flash ? '#ffffff' : bp >= 3 ? '#1c1917' : '#334155';
+      ctx.beginPath();
+      ctx.moveTo(-68, -96);
+      ctx.lineTo(-108, -32);
+      ctx.lineTo(-92, 54);
+      ctx.lineTo(-42, 108);
+      ctx.lineTo(0, 124);
+      ctx.lineTo(42, 108);
+      ctx.lineTo(92, 54);
+      ctx.lineTo(108, -32);
+      ctx.lineTo(68, -96);
+      ctx.lineTo(28, -124);
+      ctx.lineTo(-28, -124);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      // Blazing volcano crater crown on head
+      ctx.fillStyle = '#ea580c';
+      ctx.beginPath();
+      ctx.moveTo(-46, -108);
+      ctx.lineTo(-24, -142);
+      ctx.lineTo(0, -118);
+      ctx.lineTo(24, -142);
+      ctx.lineTo(46, -108);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      // Glowing branching magma fissures
+      ctx.strokeStyle = bp >= 3 ? '#fef08a' : '#f97316';
+      ctx.lineWidth = bp >= 2 ? 11 : 8;
+      ctx.beginPath();
+      ctx.moveTo(-58, -78);
       ctx.lineTo(-10, -24);
-      ctx.lineTo(54, -74);
+      ctx.lineTo(56, -74);
       ctx.moveTo(-10, -24);
-      ctx.lineTo(-10, 62);
+      ctx.lineTo(-10, 46);
+      ctx.lineTo(-48, 86);
+      ctx.moveTo(-10, 46);
+      ctx.lineTo(44, 82);
       ctx.stroke();
       ctx.strokeStyle = INK;
       ctx.lineWidth = 5;
-      // Eyes & furnace mouth
+      // Glowing angry triangular rock eyes
       ctx.fillStyle = bp >= 3 ? '#ffffff' : '#facc15';
       ctx.beginPath();
-      ctx.roundRect(-62, -40, 42, 22, 6);
-      ctx.roundRect(14, -40, 42, 22, 6);
+      ctx.moveTo(-64, -46);
+      ctx.lineTo(-18, -28);
+      ctx.lineTo(-54, -12);
+      ctx.closePath();
+      ctx.moveTo(64, -46);
+      ctx.lineTo(18, -28);
+      ctx.lineTo(54, -12);
+      ctx.closePath();
       ctx.fill();
       ctx.stroke();
+      // Jagged furnace jaw with glowing teeth
       ctx.fillStyle = '#ea580c';
       ctx.beginPath();
-      ctx.roundRect(-52, 18, 98, 30, 10);
+      ctx.moveTo(-54, 18);
+      ctx.lineTo(-28, 36);
+      ctx.lineTo(0, 22);
+      ctx.lineTo(28, 36);
+      ctx.lineTo(54, 18);
+      ctx.lineTo(42, 60);
+      ctx.lineTo(-42, 60);
+      ctx.closePath();
       ctx.fill();
       ctx.stroke();
+      ctx.restore();
     } else if (this.opts.stageId === 'vortex_bird') {
+      // Multi-feathered Storm Eagle / Cuckoo Pilot with layered pinions, flowing scarf, talon feet & hooked beak
       // Swirling steel cyclone ring in Phase 2+
       if (bp >= 2) {
         ctx.save();
         ctx.strokeStyle = bp >= 3 ? '#facc15' : '#e0f2fe';
-        ctx.lineWidth = 8;
+        ctx.lineWidth = 7;
+        ctx.setLineDash([20, 12]);
         ctx.beginPath();
-        ctx.ellipse(0, 6, 134, 42, Math.sin(this.bossAnim * 3) * 0.14, 0, Math.PI * 2);
+        ctx.ellipse(0, 12, 138, 42, Math.sin(this.bossAnim * 3) * 0.14, 0, Math.PI * 2);
         ctx.stroke();
+        ctx.setLineDash([]);
         ctx.restore();
       }
-      // Stormy Vortex Bird wings (lightning pinions in Phase 3!)
+      // Layered multi-feather flapping storm wings!
       for (const side of [-1, 1]) {
         ctx.save();
         ctx.scale(side, 1);
+        ctx.rotate(Math.sin(this.bossAnim * 8.5) * 0.18);
         ctx.fillStyle = flash ? '#ffffff' : bp >= 3 ? '#facc15' : bp >= 2 ? '#0369a1' : '#0284c7';
         ctx.beginPath();
-        ctx.moveTo(40, -10);
-        ctx.lineTo(160, -86 + pulse * 2.4);
-        ctx.lineTo(148, 36);
-        ctx.lineTo(52, 46);
+        ctx.moveTo(32, -22);
+        ctx.quadraticCurveTo(106, -124, 178, -86);
+        ctx.lineTo(148, -44);
+        ctx.lineTo(176, -24);
+        ctx.lineTo(140, 12);
+        ctx.lineTo(156, 36);
+        ctx.lineTo(96, 32);
+        ctx.lineTo(44, 48);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+        // Inner lighter wing feather layer
+        ctx.fillStyle = bp >= 3 ? '#fef08a' : '#38bdf8';
+        ctx.beginPath();
+        ctx.moveTo(42, -8);
+        ctx.lineTo(132, -52);
+        ctx.lineTo(118, 10);
+        ctx.lineTo(54, 24);
         ctx.closePath();
         ctx.fill();
         ctx.stroke();
         ctx.restore();
       }
-      ctx.fillStyle = flash ? '#ffffff' : bp >= 3 ? '#38bdf8' : '#22d3ee';
+      // Flowing aviator crimson scarf
+      ctx.strokeStyle = '#ef4444';
+      ctx.lineWidth = 14;
+      ctx.lineCap = 'round';
       ctx.beginPath();
-      ctx.ellipse(0, 0, 78, 86, 0, 0, Math.PI * 2);
-      ctx.fill();
+      ctx.moveTo(22, 24);
+      ctx.quadraticCurveTo(78, 18 + Math.sin(this.bossAnim * 12) * 18, 118, 42 + Math.cos(this.bossAnim * 10) * 14);
       ctx.stroke();
-      ctx.fillStyle = bp >= 2 ? '#94a3b8' : '#facc15';
+      ctx.strokeStyle = INK;
+      ctx.lineWidth = 5;
+      // Curved golden raptor talon feet
+      for (const tx of [-28, 22]) {
+        ctx.fillStyle = '#f59e0b';
+        ctx.beginPath();
+        ctx.moveTo(tx - 10, 74);
+        ctx.lineTo(tx - 24, 108);
+        ctx.lineTo(tx - 6, 98);
+        ctx.lineTo(tx + 2, 116);
+        ctx.lineTo(tx + 12, 98);
+        ctx.lineTo(tx + 22, 108);
+        ctx.lineTo(tx + 10, 74);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+      }
+      // Swept crest head feathers
+      ctx.fillStyle = bp >= 3 ? '#facc15' : '#0369a1';
       ctx.beginPath();
-      ctx.moveTo(-102, 0);
-      ctx.lineTo(-34, -22);
-      ctx.lineTo(-34, 22);
+      ctx.moveTo(-22, -74);
+      ctx.lineTo(12, -128);
+      ctx.lineTo(24, -84);
+      ctx.lineTo(54, -112);
+      ctx.lineTo(44, -64);
       ctx.closePath();
       ctx.fill();
       ctx.stroke();
+      // Plump sculpted avian torso with fluffy chest belly patch
+      ctx.fillStyle = flash ? '#ffffff' : bp >= 3 ? '#0284c7' : '#0ea5e9';
+      ctx.beginPath();
+      ctx.ellipse(0, -4, 72, 82, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#e0f2fe';
+      ctx.beginPath();
+      ctx.ellipse(-8, 24, 48, 44, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      // Fierce curved hooked eagle beak
+      ctx.fillStyle = '#facc15';
+      ctx.beginPath();
+      ctx.moveTo(-30, -24);
+      ctx.quadraticCurveTo(-96, -24, -108, 8);
+      ctx.quadraticCurveTo(-68, 24, -30, 12);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      // Expressive fierce eyes with brow ridge
       ctx.fillStyle = '#ffffff';
       ctx.beginPath();
-      ctx.arc(-20, -24, 15, 0, Math.PI * 2);
-      ctx.arc(16, -24, 14, 0, Math.PI * 2);
+      ctx.ellipse(-20, -34, 17, 22, -0.15, 0, Math.PI * 2);
+      ctx.ellipse(18, -34, 16, 20, 0.15, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
       ctx.fillStyle = bp >= 3 ? '#ef4444' : INK;
       ctx.beginPath();
-      ctx.arc(-24, -22, 6, 0, Math.PI * 2);
-      ctx.arc(12, -22, 6, 0, Math.PI * 2);
+      ctx.arc(-26, -32, 7, 0, Math.PI * 2);
+      ctx.arc(12, -32, 7, 0, Math.PI * 2);
       ctx.fill();
     } else if (this.opts.stageId === 'cyber_queen') {
-      // Phase 3 radiant prism angel wings!
+      // Regal Hourglass Chess-Queen Silhouette with billowing cyber-cape, jeweled halo scepter & curved crown spires!
+      // Billowing holographic royal cape behind torso
+      const capeSway = Math.sin(this.bossAnim * 4.5) * 14;
+      ctx.fillStyle = bp >= 3 ? '#7e22ce' : '#312e81';
+      ctx.beginPath();
+      ctx.moveTo(-48, -24);
+      ctx.lineTo(48, -24);
+      ctx.quadraticCurveTo(106 + capeSway, 56, 98 + capeSway, 128);
+      ctx.quadraticCurveTo(0, 108, -98 + capeSway, 128);
+      ctx.quadraticCurveTo(-106 + capeSway, 56, -48, -24);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      // Phase 3 radiant prism angel wings
       if (bp >= 3) {
         for (const side of [-1, 1]) {
-          ctx.fillStyle = 'rgba(244, 114, 182, 0.85)';
+          ctx.fillStyle = 'rgba(244, 114, 182, 0.88)';
           ctx.beginPath();
-          ctx.moveTo(side * 66, -18);
-          ctx.lineTo(side * 172, -108 + pulse);
-          ctx.lineTo(side * 150, 26);
-          ctx.lineTo(side * 74, 48);
+          ctx.moveTo(side * 46, -18);
+          ctx.lineTo(side * 176, -108 + pulse);
+          ctx.lineTo(side * 148, 28);
+          ctx.lineTo(side * 66, 48);
           ctx.closePath();
           ctx.fill();
           ctx.stroke();
@@ -4384,68 +5688,134 @@ export class BattleEngine {
         for (let i = 0; i < (bp === 3 ? 4 : 2); i++) {
           const ang = this.bossAnim * 2.2 + (i * Math.PI * 2) / (bp === 3 ? 4 : 2);
           ctx.save();
-          ctx.translate(Math.cos(ang) * 126, Math.sin(ang) * 74);
+          ctx.translate(Math.cos(ang) * 130, Math.sin(ang) * 76);
           ctx.rotate(Math.PI / 4);
           ctx.fillStyle = '#38bdf8';
-          ctx.fillRect(-16, -16, 32, 32);
-          ctx.strokeRect(-16, -16, 32, 32);
+          ctx.fillRect(-15, -15, 30, 30);
+          ctx.strokeRect(-15, -15, 30, 30);
           ctx.restore();
         }
       }
-      // Royal Cyber Queen crown
-      ctx.fillStyle = bp >= 3 ? '#f472b6' : '#facc15';
+      // Floating jeweled cyber-scepter
+      ctx.save();
+      ctx.translate(-92, 10 + Math.sin(this.bossAnim * 5) * 10);
+      ctx.rotate(-0.22);
+      ctx.strokeStyle = '#facc15';
+      ctx.lineWidth = 8;
       ctx.beginPath();
-      ctx.moveTo(-70, -56);
-      ctx.lineTo(-54, -128);
-      ctx.lineTo(-18, -82);
-      ctx.lineTo(0, bp >= 2 ? -156 : -142);
-      ctx.lineTo(18, -82);
-      ctx.lineTo(54, -128);
-      ctx.lineTo(70, -56);
+      ctx.moveTo(0, -48);
+      ctx.lineTo(0, 74);
+      ctx.stroke();
+      ctx.strokeStyle = INK;
+      ctx.lineWidth = 4.5;
+      ctx.fillStyle = '#f472b6';
+      ctx.beginPath();
+      ctx.moveTo(0, -76);
+      ctx.lineTo(18, -50);
+      ctx.lineTo(0, -24);
+      ctx.lineTo(-18, -50);
       ctx.closePath();
       ctx.fill();
       ctx.stroke();
+      ctx.restore();
+      // Flared porcelain hourglass chess-queen dress base
       ctx.fillStyle = flash ? '#ffffff' : bp >= 3 ? '#c4b5fd' : '#e0e7ff';
       ctx.beginPath();
-      ctx.roundRect(-78, -62, 156, 134, 34);
+      ctx.moveTo(-28, 2);
+      ctx.quadraticCurveTo(-84, 58, -76, 114);
+      ctx.quadraticCurveTo(0, 130, 76, 114);
+      ctx.quadraticCurveTo(84, 58, 28, 2);
+      ctx.closePath();
       ctx.fill();
       ctx.stroke();
+      // Gold waist sash
+      ctx.fillStyle = '#facc15';
+      ctx.beginPath();
+      ctx.ellipse(0, 26, 36, 10, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      // Sculpted crowned visor head (no boxy rect!)
+      ctx.fillStyle = flash ? '#ffffff' : bp >= 3 ? '#ddd6fe' : '#eef2ff';
+      ctx.beginPath();
+      ctx.ellipse(0, -46, 52, 56, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      // Curved royal spires crown with floating halo gem
+      ctx.fillStyle = bp >= 3 ? '#f472b6' : '#facc15';
+      ctx.beginPath();
+      ctx.moveTo(-54, -76);
+      ctx.quadraticCurveTo(-68, -138, -36, -126);
+      ctx.lineTo(-16, -94);
+      ctx.lineTo(0, bp >= 2 ? -160 : -144);
+      ctx.lineTo(16, -94);
+      ctx.lineTo(36, -126);
+      ctx.quadraticCurveTo(68, -138, 54, -76);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      // Sleek curved visor mask & glowing eyes
       ctx.fillStyle = '#0f172a';
       ctx.beginPath();
-      ctx.roundRect(-60, -24, 108, 36, 14);
+      ctx.moveTo(-46, -54);
+      ctx.quadraticCurveTo(0, -32, 46, -54);
+      ctx.quadraticCurveTo(36, -24, 0, -24);
+      ctx.quadraticCurveTo(-36, -24, -46, -54);
+      ctx.closePath();
       ctx.fill();
       ctx.stroke();
       ctx.fillStyle = bp >= 3 ? '#facc15' : '#f472b6';
       ctx.beginPath();
-      ctx.roundRect(-46, -12, 32, 12, 6);
-      ctx.roundRect(6, -12, 32, 12, 6);
+      ctx.ellipse(-20, -42, 13, 6, 0.2, 0, Math.PI * 2);
+      ctx.ellipse(20, -42, 13, 6, -0.2, 0, Math.PI * 2);
       ctx.fill();
     } else if (this.opts.stageId === 'metal_dragon') {
-      // Final Boss: Armored Metallic Dragon (1 Head -> Fiery P2 -> 3 HEADS P3!)
-      // Glowing dorsal steel spine spikes in Phase 2+
-      if (bp >= 2) {
-        for (let i = 0; i < 4; i++) {
-          ctx.fillStyle = bp >= 3 ? '#ef4444' : '#f97316';
+      if (this.dragonFlyBgTimer > 0) {
+        ctx.restore();
+        return;
+      }
+      // Phase 2: Dragon stands on LEFT facing RIGHT with giant crimson-steel tongue runway!
+      let tongueFlip = false;
+      if (bp === 2 && this.dragonTongueActive) {
+        ctx.strokeStyle = INK;
+        ctx.lineWidth = 5;
+        // Giant Tongue Bridge stretching right in boss-local coords (CANNOT STAND ON IT!)
+        const tongueGrad = ctx.createLinearGradient(0, 74, 0, 122);
+        tongueGrad.addColorStop(0, '#fb7185');
+        tongueGrad.addColorStop(0.5, '#e11d48');
+        tongueGrad.addColorStop(1, '#881337');
+        ctx.fillStyle = tongueGrad;
+        ctx.beginPath();
+        ctx.roundRect(10, 78, 955, 42, [8, 22, 22, 8]);
+        ctx.fill();
+        ctx.stroke();
+        // Warning chevron stripes along tongue
+        ctx.fillStyle = 'rgba(254, 240, 138, 0.38)';
+        for (let tx = 40; tx < 940; tx += 54) {
           ctx.beginPath();
-          ctx.moveTo(64, -46 + i * 38);
-          ctx.lineTo(106, -34 + i * 38);
-          ctx.lineTo(64, -18 + i * 38);
+          ctx.moveTo(tx, 84);
+          ctx.lineTo(tx + 24, 84);
+          ctx.lineTo(tx + 12, 114);
+          ctx.lineTo(tx - 12, 114);
           ctx.closePath();
           ctx.fill();
-          ctx.stroke();
         }
+        // Flip dragon body horizontally to face RIGHT (balanced below!)
+        ctx.save();
+        ctx.scale(-1, 1);
+        tongueFlip = true;
       }
-      // Riveted mechanical bat wings
+
+      // Armored steel mechanical bat wings
       for (const side of [-1, 1]) {
         ctx.save();
         ctx.scale(side, 1);
         ctx.fillStyle = flash ? '#ffffff' : bp >= 3 ? '#334155' : '#475569';
         ctx.beginPath();
         ctx.moveTo(28, -28);
-        ctx.lineTo(168, -118 + pulse * 2.5);
-        ctx.lineTo(184, 12);
-        ctx.lineTo(118, 52);
-        ctx.lineTo(52, 24);
+        ctx.lineTo(168, -124 + pulse * 3.2);
+        ctx.lineTo(186, 12);
+        ctx.lineTo(122, 56);
+        ctx.lineTo(52, 26);
         ctx.closePath();
         ctx.fill();
         ctx.stroke();
@@ -4453,31 +5823,48 @@ export class BattleEngine {
         ctx.lineWidth = 4;
         ctx.beginPath();
         ctx.moveTo(40, -18);
-        ctx.lineTo(148, -76 + pulse * 2);
+        ctx.lineTo(150, -82 + pulse * 2.5);
         ctx.stroke();
         ctx.restore();
       }
       ctx.strokeStyle = INK;
       ctx.lineWidth = 5;
 
-      // Armored steel neck & chest plates
+      // Glowing dorsal steel spine spikes
+      for (let i = 0; i < 4; i++) {
+        ctx.fillStyle = bp >= 3 ? '#ef4444' : bp === 2 ? '#f97316' : '#94a3b8';
+        ctx.beginPath();
+        ctx.moveTo(64, -46 + i * 38);
+        ctx.lineTo(108, -34 + i * 38);
+        ctx.lineTo(64, -18 + i * 38);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+      }
+
+      // Armored steel chest & curved belly plates
       ctx.fillStyle = flash ? '#ffffff' : '#64748b';
       ctx.beginPath();
-      ctx.roundRect(-52, -70, 126, 196, 44);
+      ctx.moveTo(-48, -66);
+      ctx.quadraticCurveTo(42, -92, 74, -22);
+      ctx.quadraticCurveTo(92, 68, 46, 128);
+      ctx.lineTo(-42, 126);
+      ctx.quadraticCurveTo(-72, 46, -48, -66);
+      ctx.closePath();
       ctx.fill();
       ctx.stroke();
       // Glowing furnace belly core
       ctx.fillStyle = bp >= 3 ? '#ef4444' : '#f97316';
       ctx.beginPath();
-      ctx.roundRect(-36, -6, 62, 86, 18);
+      ctx.roundRect(-38, -6, 66, 90, 18);
       ctx.fill();
       ctx.stroke();
       ctx.fillStyle = '#0e1117';
-      for (let gy = 14; gy <= 56; gy += 18) {
-        ctx.fillRect(-30, gy, 50, 7);
+      for (let gy = 14; gy <= 60; gy += 18) {
+        ctx.fillRect(-32, gy, 54, 7);
       }
 
-      const drawDragonHead = (hx: number, hy: number, sc: number, fiery: boolean) => {
+      const drawDragonHead = (hx: number, hy: number, sc: number, fiery: boolean, goofy = false) => {
         ctx.save();
         ctx.translate(hx, hy);
         ctx.scale(sc, sc);
@@ -4491,93 +5878,179 @@ export class BattleEngine {
         ctx.fill();
         ctx.stroke();
         // Snout & jaw
-        ctx.fillStyle = flash ? '#ffffff' : '#cbd5e1';
+        ctx.fillStyle = flash ? '#ffffff' : goofy ? '#94a3b8' : '#cbd5e1';
         ctx.beginPath();
         ctx.roundRect(-92, -36, 134, 62, [22, 16, 18, 22]);
         ctx.fill();
         ctx.stroke();
-        // Furnace open jaw glow
-        ctx.fillStyle = fiery ? '#facc15' : '#ef4444';
-        ctx.beginPath();
-        ctx.roundRect(-86, 12, 84, 24, 10);
-        ctx.fill();
-        ctx.stroke();
-        // Metallic teeth
-        ctx.fillStyle = '#ffffff';
-        for (let tx = -76; tx <= -20; tx += 18) {
+        if (goofy) {
+          ctx.strokeStyle = INK;
+          ctx.lineWidth = 4;
           ctx.beginPath();
-          ctx.moveTo(tx, 12);
-          ctx.lineTo(tx + 7, 25);
-          ctx.lineTo(tx + 14, 12);
-          ctx.closePath();
+          ctx.moveTo(-76, 12);
+          ctx.quadraticCurveTo(-40, 22, -10, 10);
+          ctx.stroke();
+          ctx.fillStyle = '#fb7185';
+          ctx.beginPath();
+          ctx.ellipse(-52, 20, 10, 7, 0.2, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+        } else {
+          ctx.fillStyle = fiery ? '#facc15' : '#ef4444';
+          ctx.beginPath();
+          ctx.roundRect(-86, 12, 84, 24, 10);
+          ctx.fill();
+          ctx.stroke();
+          ctx.fillStyle = '#ffffff';
+          for (let tx = -76; tx <= -20; tx += 18) {
+            ctx.beginPath();
+            ctx.moveTo(tx, 12);
+            ctx.lineTo(tx + 7, 25);
+            ctx.lineTo(tx + 14, 12);
+            ctx.closePath();
+            ctx.fill();
+          }
+        }
+        if (goofy) {
+          ctx.fillStyle = '#ffffff';
+          ctx.beginPath();
+          ctx.arc(-50, -14, 12, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+          ctx.fillStyle = INK;
+          ctx.beginPath();
+          ctx.arc(-47 + Math.sin(this.bossAnim * 2) * 3, -12, 5, 0, Math.PI * 2);
+          ctx.fill();
+        } else {
+          ctx.fillStyle = '#0f172a';
+          ctx.beginPath();
+          ctx.roundRect(-56, -24, 46, 20, 8);
+          ctx.fill();
+          ctx.stroke();
+          ctx.fillStyle = fiery ? '#facc15' : '#ef4444';
+          ctx.beginPath();
+          ctx.arc(-40, -14, 6.5, 0, Math.PI * 2);
           ctx.fill();
         }
-        // Visor glowing eye
-        ctx.fillStyle = '#0f172a';
-        ctx.beginPath();
-        ctx.roundRect(-56, -24, 46, 20, 8);
-        ctx.fill();
-        ctx.stroke();
-        ctx.fillStyle = '#ef4444';
-        ctx.beginPath();
-        ctx.arc(-40, -14, 6.5, 0, Math.PI * 2);
-        ctx.fill();
         ctx.restore();
       };
 
       if (bp >= 3 && !isKo) {
-        drawDragonHead(-28, -96 + Math.sin(this.bossAnim * 5) * 9, 0.78, true);
-        drawDragonHead(-28, 72 + Math.cos(this.bossAnim * 5) * 9, 0.78, false);
-        drawDragonHead(-48, -12, 0.96, true);
+        drawDragonHead(-28, -98 + Math.sin(this.bossAnim * 5) * 8, 0.8, true, false);
+        drawDragonHead(-26, 86 + Math.cos(this.bossAnim * 2.2) * 6, 0.72, false, true);
+        drawDragonHead(-48, -2, 0.96, true, false);
       } else {
-        drawDragonHead(-32, -48, 1.05, bp >= 2);
+        drawDragonHead(-32, -48, 1.05, bp >= 2, false);
+      }
+      if (tongueFlip) {
+        ctx.restore();
       }
     } else {
-      // Astra Sphinx (Phase 2 expands emerald scarab crest; Phase 3 radiant golden sun wings!)
+      // Astra Sphinx — Majestic Winged Pharaoh-Sphinx with striped nemes headdress, jeweled collar & cosmic third eye
       for (const side of [-1, 1]) {
         ctx.save();
         ctx.scale(side, 1);
         ctx.fillStyle = flash ? '#ffffff' : bp >= 3 ? '#fef08a' : '#eab308';
         ctx.beginPath();
-        ctx.moveTo(46, -10);
-        ctx.lineTo(bp >= 3 ? 182 : 156, -86 + pulse);
-        ctx.lineTo(138, 18);
-        ctx.lineTo(54, 42);
+        ctx.moveTo(42, -16);
+        ctx.lineTo(bp >= 3 ? 186 : 162, -94 + pulse);
+        ctx.lineTo(156, -28);
+        ctx.lineTo(170, 12);
+        ctx.lineTo(132, 30);
+        ctx.lineTo(54, 44);
         ctx.closePath();
         ctx.fill();
         ctx.stroke();
         ctx.restore();
       }
-      // Rotating prism halo
+      // Rotating sacred sun-pyramid halo above crown
       ctx.save();
-      ctx.translate(0, -110);
-      ctx.rotate(this.bossAnim * (bp >= 2 ? 2.2 : 1.4));
+      ctx.translate(0, -124);
+      ctx.rotate(this.bossAnim * (bp >= 2 ? 2.1 : 1.3));
       ctx.strokeStyle = bp >= 3 ? '#ffffff' : '#facc15';
-      ctx.lineWidth = 7;
+      ctx.lineWidth = 6.5;
       ctx.strokeRect(-26, -26, 52, 52);
       ctx.rotate(Math.PI / 4);
       ctx.strokeRect(-26, -26, 52, 52);
       ctx.restore();
-      // Cobalt body
-      ctx.fillStyle = flash ? '#ffffff' : bp >= 3 ? '#312e81' : '#1d4ed8';
+      // Striped pharaoh nemes headdress flaring wide
+      ctx.fillStyle = flash ? '#ffffff' : '#1d4ed8';
       ctx.beginPath();
-      ctx.arc(0, 0, 82, 0, Math.PI * 2);
+      ctx.moveTo(-104, 46);
+      ctx.quadraticCurveTo(-114, -76, 0, -104);
+      ctx.quadraticCurveTo(114, -76, 104, 46);
+      ctx.lineTo(66, 62);
+      ctx.lineTo(-66, 62);
+      ctx.closePath();
       ctx.fill();
       ctx.stroke();
-      // Gold headdress stripes
+      // Gold/emerald nemes stripes
       ctx.strokeStyle = bp >= 2 ? '#10b981' : '#facc15';
-      ctx.lineWidth = 10;
-      ctx.beginPath();
-      ctx.arc(0, 0, 62, Math.PI * 0.9, Math.PI * 2.1);
-      ctx.stroke();
-      // Glowing amber eyes
-      ctx.fillStyle = bp >= 3 ? '#ffffff' : '#facc15';
+      ctx.lineWidth = 8;
+      for (let sy = -54; sy <= 26; sy += 26) {
+        ctx.beginPath();
+        ctx.moveTo(-90, sy);
+        ctx.quadraticCurveTo(0, sy - 16, 90, sy);
+        ctx.stroke();
+      }
       ctx.strokeStyle = INK;
-      ctx.lineWidth = 3;
+      ctx.lineWidth = 5;
+      // Sculpted lion-chest jeweled collar
+      ctx.fillStyle = '#0f172a';
       ctx.beginPath();
-      ctx.ellipse(-26, -10, 14, 9, 0, 0, Math.PI * 2);
-      ctx.ellipse(16, -10, 14, 9, 0, 0, Math.PI * 2);
+      ctx.moveTo(-64, 52);
+      ctx.quadraticCurveTo(0, 118, 64, 52);
+      ctx.closePath();
       ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#10b981';
+      ctx.beginPath();
+      ctx.arc(0, 72, 12, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#facc15';
+      ctx.beginPath();
+      ctx.arc(-28, 64, 8, 0, Math.PI * 2);
+      ctx.arc(28, 64, 8, 0, Math.PI * 2);
+      ctx.fill();
+      // Sculpted sphinx face
+      ctx.fillStyle = flash ? '#ffffff' : '#fde68a';
+      ctx.beginPath();
+      ctx.moveTo(-54, -42);
+      ctx.quadraticCurveTo(0, -68, 54, -42);
+      ctx.quadraticCurveTo(56, 26, 0, 56);
+      ctx.quadraticCurveTo(-56, 26, -54, -42);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      // Golden pharaoh beard
+      ctx.fillStyle = '#facc15';
+      ctx.beginPath();
+      ctx.roundRect(-14, 52, 28, 42, 10);
+      ctx.fill();
+      ctx.stroke();
+      // Glowing cosmic third eye on forehead
+      ctx.fillStyle = bp >= 3 ? '#ffffff' : '#22d3ee';
+      ctx.beginPath();
+      ctx.ellipse(0, -40, 16, 9, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      // Fierce kohl-lined amber eyes
+      ctx.fillStyle = '#0f172a';
+      ctx.beginPath();
+      ctx.ellipse(-26, -10, 19, 11, 0.1, 0, Math.PI * 2);
+      ctx.ellipse(26, -10, 19, 11, -0.1, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = bp >= 3 ? '#ffffff' : '#facc15';
+      ctx.beginPath();
+      ctx.ellipse(-26, -10, 11, 7, 0, 0, Math.PI * 2);
+      ctx.ellipse(26, -10, 11, 7, 0, 0, Math.PI * 2);
+      ctx.fill();
+      // Serene smirk
+      ctx.strokeStyle = INK;
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.moveTo(-18, 22);
+      ctx.quadraticCurveTo(0, 32, 18, 22);
       ctx.stroke();
     }
 
@@ -4709,6 +6182,112 @@ export class BattleEngine {
   private drawEnemyBullets(ctx: CanvasRenderingContext2D): void {
     for (const b of this.enemyBullets) {
       ctx.save();
+      if (b.kind === 'dragon_tail_warn') {
+        // Metallic dragon tail peeking out from bottom lava for 2 seconds before slamming UP!
+        const w = b.w ?? 72;
+        const cx = b.x + w / 2;
+        ctx.fillStyle = Math.floor(this.bossAnim * 14) % 2 === 0 ? 'rgba(239,68,68,0.28)' : 'rgba(250,204,21,0.2)';
+        ctx.fillRect(b.x, 0, w, GROUND_Y);
+        ctx.strokeStyle = '#facc15';
+        ctx.lineWidth = 3;
+        ctx.setLineDash([12, 10]);
+        ctx.strokeRect(b.x, 0, w, GROUND_Y);
+        ctx.setLineDash([]);
+        // Tail tip wobbling at bottom lava
+        const jitter = Math.sin(this.bossAnim * 28) * 6;
+        ctx.fillStyle = '#94a3b8';
+        ctx.strokeStyle = INK;
+        ctx.lineWidth = 5;
+        ctx.beginPath();
+        ctx.moveTo(cx - 28 + jitter, GROUND_Y + 6);
+        ctx.lineTo(cx + jitter, GROUND_Y - 58);
+        ctx.lineTo(cx + 28 + jitter, GROUND_Y + 6);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+        ctx.restore();
+        continue;
+      }
+      if (b.kind === 'dragon_tail_slam') {
+        // Giant spiked armored mechanical dragon tail shooting upward!
+        const w = b.w ?? 72;
+        const cx = b.x + w / 2;
+        ctx.fillStyle = '#64748b';
+        ctx.strokeStyle = INK;
+        ctx.lineWidth = 5;
+        ctx.fillRect(b.x + 8, 28, w - 16, GROUND_Y - 24);
+        ctx.strokeRect(b.x + 8, 28, w - 16, GROUND_Y - 24);
+        ctx.fillStyle = '#ef4444';
+        for (let sy = 80; sy < GROUND_Y; sy += 64) {
+          ctx.fillRect(b.x + 12, sy, w - 24, 16);
+        }
+        ctx.fillStyle = '#cbd5e1';
+        ctx.beginPath();
+        ctx.moveTo(b.x - 4, 40);
+        ctx.lineTo(cx, -8);
+        ctx.lineTo(b.x + w + 4, 40);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+        ctx.restore();
+        continue;
+      }
+      if (b.kind === 'psy_warn') {
+        const ox = b.ox ?? 640;
+        const oy = b.oy ?? 360;
+        const tx = b.tx ?? 300;
+        const ty = b.ty ?? 540;
+        const dx = tx - ox;
+        const dy = ty - oy;
+        const len = Math.max(1, Math.hypot(dx, dy));
+        const ex = ox + (dx / len) * 1500;
+        const ey = oy + (dy / len) * 1500;
+        ctx.strokeStyle = Math.floor(this.bossAnim * 20) % 2 === 0 ? '#facc15' : '#22d3ee';
+        ctx.lineWidth = 5;
+        ctx.setLineDash([14, 10]);
+        ctx.beginPath();
+        ctx.moveTo(ox, oy);
+        ctx.lineTo(ex, ey);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        // Pulsing reticle right where you stopped!
+        ctx.strokeStyle = '#ef4444';
+        ctx.lineWidth = 4;
+        ctx.beginPath();
+        ctx.arc(tx, ty, 24 + Math.sin(this.bossAnim * 18) * 6, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+        continue;
+      }
+      if (b.kind === 'psy_beam') {
+        const ox = b.ox ?? 640;
+        const oy = b.oy ?? 360;
+        const tx = b.tx ?? 300;
+        const ty = b.ty ?? 540;
+        const dx = tx - ox;
+        const dy = ty - oy;
+        const len = Math.max(1, Math.hypot(dx, dy));
+        const ex = ox + (dx / len) * 1500;
+        const ey = oy + (dy / len) * 1500;
+        ctx.lineCap = 'round';
+        ctx.strokeStyle = INK;
+        ctx.lineWidth = 44;
+        ctx.beginPath();
+        ctx.moveTo(ox, oy);
+        ctx.lineTo(ex, ey);
+        ctx.stroke();
+        ctx.strokeStyle = '#facc15';
+        ctx.lineWidth = 34;
+        ctx.stroke();
+        ctx.strokeStyle = '#22d3ee';
+        ctx.lineWidth = 22;
+        ctx.stroke();
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 10;
+        ctx.stroke();
+        ctx.restore();
+        continue;
+      }
       if (b.kind === 'laser_warn') {
         const w = b.w ?? 60;
         const h = b.h ?? 36;
@@ -4863,6 +6442,129 @@ export class BattleEngine {
         ctx.arc(0, 4, b.radius * 0.72, 0, Math.PI * 2);
         ctx.fill();
         ctx.stroke();
+      } else if (b.kind === 'dirt') {
+        // Chunky spinning dirt clod (bright glowing pink on the 4th parryable shot!)
+        ctx.fillStyle = b.parryable ? '#ff2e97' : '#854d0e';
+        ctx.beginPath();
+        ctx.moveTo(-b.radius, -4);
+        ctx.lineTo(-b.radius * 0.4, -b.radius);
+        ctx.lineTo(b.radius * 0.65, -b.radius * 0.8);
+        ctx.lineTo(b.radius, 4);
+        ctx.lineTo(b.radius * 0.3, b.radius);
+        ctx.lineTo(-b.radius * 0.75, b.radius * 0.75);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = b.parryable ? '#fbcfe8' : '#a16207';
+        ctx.beginPath();
+        ctx.arc(-5, -5, b.radius * 0.32, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (b.kind === 'tear') {
+        // Plump teardrop falling from sky (pink when parryable!)
+        ctx.fillStyle = b.parryable ? '#ff2e97' : '#38bdf8';
+        ctx.beginPath();
+        ctx.moveTo(0, -b.radius * 1.4);
+        ctx.quadraticCurveTo(b.radius * 1.15, b.radius * 0.2, 0, b.radius * 1.1);
+        ctx.quadraticCurveTo(-b.radius * 1.15, b.radius * 0.2, 0, -b.radius * 1.4);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath();
+        ctx.arc(-4, 0, b.radius * 0.28, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (b.kind === 'dragon_fireball') {
+        // Weaving fiery snake comet with blazing tail
+        ctx.fillStyle = b.parryable ? '#ff2e97' : '#f97316';
+        ctx.beginPath();
+        ctx.ellipse(-10, 0, b.radius * 1.4, b.radius * 0.85, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = '#fef08a';
+        ctx.beginPath();
+        ctx.arc(4, 0, b.radius * 0.56, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (b.kind === 'mini_robot') {
+        // Cute deadly jumping tin mini-robot marching across the dragon tongue!
+        ctx.fillStyle = '#94a3b8';
+        ctx.beginPath();
+        ctx.roundRect(-18, -20, 36, 36, 8);
+        ctx.fill();
+        ctx.stroke();
+        // Antenna spark
+        ctx.strokeStyle = INK;
+        ctx.lineWidth = 3.5;
+        ctx.beginPath();
+        ctx.moveTo(0, -20);
+        ctx.lineTo(0, -32);
+        ctx.stroke();
+        ctx.fillStyle = '#ef4444';
+        ctx.beginPath();
+        ctx.arc(0, -34, 5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        // Glowing visor eye
+        ctx.fillStyle = '#0f172a';
+        ctx.fillRect(-13, -12, 26, 10);
+        ctx.fillStyle = '#facc15';
+        ctx.fillRect(-9, -10, 18, 6);
+        // Little spring legs
+        ctx.fillStyle = '#475569';
+        ctx.fillRect(-12, 16, 8, 8);
+        ctx.fillRect(4, 16, 8, 8);
+      } else if (b.kind === 'dragon_star' || b.kind === 'dragon_star_mini') {
+        const isMini = b.kind === 'dragon_star_mini';
+        ctx.fillStyle = b.color;
+        ctx.beginPath();
+        for (let i = 0; i < 8; i++) {
+          const ang = (i / 8) * Math.PI * 2;
+          const r = i % 2 === 0 ? b.radius * 1.2 : b.radius * 0.48;
+          const x = Math.cos(ang) * r;
+          const y = Math.sin(ang) * r;
+          if (i === 0) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        }
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+        if (!isMini) {
+          // Crisp "+" hint inside big star showing it splits into 4 cross stars when shot!
+          ctx.strokeStyle = INK;
+          ctx.lineWidth = 4;
+          ctx.beginPath();
+          ctx.moveTo(-7, 0);
+          ctx.lineTo(7, 0);
+          ctx.moveTo(0, -7);
+          ctx.lineTo(0, 7);
+          ctx.stroke();
+        }
+      } else if (b.kind === 'mini_carrot') {
+        // Homing angry little orange carrot with leafy green tail (shootable!)
+        ctx.fillStyle = '#65a30d';
+        ctx.beginPath();
+        ctx.moveTo(-b.radius * 0.8, 0);
+        ctx.lineTo(-b.radius * 1.5, -10);
+        ctx.lineTo(-b.radius * 1.35, 0);
+        ctx.lineTo(-b.radius * 1.5, 10);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = '#f97316';
+        ctx.beginPath();
+        ctx.moveTo(b.radius * 1.35, 0);
+        ctx.lineTo(-b.radius * 0.85, -b.radius * 0.65);
+        ctx.lineTo(-b.radius * 0.85, b.radius * 0.65);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = '#fef08a';
+        ctx.beginPath();
+        ctx.arc(4, -3, 4.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = INK;
+        ctx.beginPath();
+        ctx.arc(5, -3, 2, 0, Math.PI * 2);
+        ctx.fill();
       } else {
         ctx.beginPath();
         ctx.arc(0, 0, b.radius, 0, Math.PI * 2);
