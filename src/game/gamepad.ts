@@ -42,7 +42,7 @@ const EMPTY_SNAP: GamepadSnapshot = {
   duckHeld: false,
 };
 
-const DEADZONE = 0.22;
+const DEADZONE = 0.24;
 const BTN_THRESHOLD = 0.35;
 
 function applyDeadzone(v: number): number {
@@ -98,6 +98,9 @@ class GamepadReader {
   };
   private lastPollTs = -1;
   private lastSnap: GamepadSnapshot = EMPTY_SNAP;
+  // Analog stick snapback filter (prevents PS/Xbox/Switch sticks rebounding left after releasing right)
+  private lastStrongStickDir = 0;
+  private lastStrongStickTs = -1000;
 
   public isAnyConnected(): boolean {
     if (typeof navigator === 'undefined' || !navigator.getGamepads) return false;
@@ -165,9 +168,26 @@ class GamepadReader {
       return EMPTY_SNAP;
     }
 
-    const axX = applyDeadzone(pad.axes[0] ?? 0);
+    let axX = applyDeadzone(pad.axes[0] ?? 0);
     const axY = applyDeadzone(pad.axes[1] ?? 0);
     const dpad = readDpad(pad);
+
+    // Filter classic controller spring snapback: if stick just snapped from strong push (>0.55)
+    // to a modest opposite-sign deflection (<0.52) within 115ms, suppress the false rebound frame.
+    if (Math.abs(axX) >= 0.55) {
+      this.lastStrongStickDir = axX > 0 ? 1 : -1;
+      this.lastStrongStickTs = now;
+    } else if (
+      this.lastStrongStickDir !== 0 &&
+      axX !== 0 &&
+      (axX > 0 ? 1 : -1) === -this.lastStrongStickDir &&
+      Math.abs(axX) < 0.52 &&
+      now - this.lastStrongStickTs < 115
+    ) {
+      axX = 0;
+    } else if (now - this.lastStrongStickTs >= 115 && Math.abs(axX) < 0.25) {
+      this.lastStrongStickDir = 0;
+    }
 
     const moveX = Math.abs(axX) > 0.05 ? axX : (dpad.right ? 1 : 0) - (dpad.left ? 1 : 0);
     const moveY = Math.abs(axY) > 0.05 ? axY : (dpad.down ? 1 : 0) - (dpad.up ? 1 : 0);

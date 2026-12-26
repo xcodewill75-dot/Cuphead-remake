@@ -1,5 +1,5 @@
 import { ACHIEVEMENTS, BOSS_IDS, ISLAND1_BOSS_IDS, isIsland2Unlocked } from './catalog';
-import { BossId, BossRecord, Grade, RunGunRecord, SaveData, SaveSlotId, WeaponId } from './types';
+import { BossId, BossRecord, Grade, PlayerInventory, RunGunRecord, SaveData, SaveSlotId, WeaponId } from './types';
 
 const LEGACY_STORAGE_KEY = 'cuphead_remake_save_v1';
 const SLOT_KEYS: Record<SaveSlotId, string> = {
@@ -40,6 +40,13 @@ export function createDefaultSave(): SaveData {
     equippedSecondary: null,
     ownedCharms: [],
     equippedCharm: null,
+    p2: {
+      ownedWeapons: ['peashooter'],
+      equippedPrimary: 'peashooter',
+      equippedSecondary: null,
+      ownedCharms: [],
+      equippedCharm: null,
+    },
     bosses: {
       volt_diva: EMPTY_RECORD(),
       chrono_titan: EMPTY_RECORD(),
@@ -121,6 +128,34 @@ function normalizeSave(raw: Partial<SaveData> | null | undefined): SaveData {
       ? raw.equippedCharm
       : null;
 
+  const rawP2 = raw.p2;
+  const p2OwnedWeapons: WeaponId[] = Array.isArray(rawP2?.ownedWeapons)
+    ? (Array.from(new Set(['peashooter', ...rawP2!.ownedWeapons])) as WeaponId[])
+    : ['peashooter'];
+  const p2Primary = p2OwnedWeapons.includes(rawP2?.equippedPrimary as WeaponId)
+    ? (rawP2!.equippedPrimary as WeaponId)
+    : 'peashooter';
+  const p2Secondary =
+    rawP2?.equippedSecondary &&
+    rawP2.equippedSecondary !== p2Primary &&
+    p2OwnedWeapons.includes(rawP2.equippedSecondary as WeaponId)
+      ? (rawP2.equippedSecondary as WeaponId)
+      : null;
+  const p2OwnedCharms = Array.isArray(rawP2?.ownedCharms)
+    ? Array.from(new Set(rawP2!.ownedCharms))
+    : [];
+  const p2EquippedCharm =
+    rawP2?.equippedCharm && p2OwnedCharms.includes(rawP2.equippedCharm)
+      ? rawP2.equippedCharm
+      : null;
+  const p2: PlayerInventory = {
+    ownedWeapons: p2OwnedWeapons,
+    equippedPrimary: p2Primary,
+    equippedSecondary: p2Secondary,
+    ownedCharms: p2OwnedCharms,
+    equippedCharm: p2EquippedCharm,
+  };
+
   return {
     version: 2,
     coins: typeof raw.coins === 'number' && Number.isFinite(raw.coins) ? Math.max(0, Math.floor(raw.coins)) : base.coins,
@@ -129,6 +164,7 @@ function normalizeSave(raw: Partial<SaveData> | null | undefined): SaveData {
     equippedSecondary,
     ownedCharms,
     equippedCharm,
+    p2,
     bosses,
     runGun: {
       cleared: Boolean(raw.runGun?.cleared),

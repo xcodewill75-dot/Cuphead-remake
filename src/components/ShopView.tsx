@@ -7,14 +7,19 @@ import {
   X,
 } from 'lucide-react';
 import { arcadeAudio } from '../game/audio';
+import { gamepadReader } from '../game/gamepad';
 import { CHARMS, getCharm, getWeapon, WEAPONS } from '../game/catalog';
 import { CharmDef, CharmId, SaveData, WeaponDef, WeaponId } from '../game/types';
+import { CupheadAvatar, MugmanAvatar } from './CharacterArt';
 
 interface ShopViewProps {
   save: SaveData;
+  coopActive?: boolean;
   onBack: () => void;
   onBuyWeapon: (id: WeaponId) => void;
   onBuyCharm: (id: CharmId) => void;
+  onBuyWeaponP2?: (id: WeaponId) => void;
+  onBuyCharmP2?: (id: CharmId) => void;
 }
 
 type SelectedSlot =
@@ -221,10 +226,20 @@ const CharmPotionSvg: React.FC<{
 
 export const ShopView: React.FC<ShopViewProps> = ({
   save,
+  coopActive = false,
   onBack,
   onBuyWeapon,
   onBuyCharm,
+  onBuyWeaponP2,
+  onBuyCharmP2,
 }) => {
+  const [buyer, setBuyer] = useState<1 | 2>(1);
+  const activeBuyer: 1 | 2 = coopActive ? buyer : 1;
+  const activeOwnedWeapons =
+    activeBuyer === 2 ? (save.p2?.ownedWeapons ?? ['peashooter']) : save.ownedWeapons;
+  const activeOwnedCharms =
+    activeBuyer === 2 ? (save.p2?.ownedCharms ?? []) : save.ownedCharms;
+
   const [weaponSlots, setWeaponSlots] = useState<(WeaponId | null)[]>(() =>
     pickInitialWeaponSlots(save.ownedWeapons)
   );
@@ -237,6 +252,14 @@ export const ShopView: React.FC<ShopViewProps> = ({
   const [sparkleKey, setSparkleKey] = useState<string | null>(null);
   const [rabbitHop, setRabbitHop] = useState(false);
   const timersRef = useRef<number[]>([]);
+
+  useEffect(() => {
+    setWeaponSlots(pickInitialWeaponSlots(activeOwnedWeapons));
+    setCharmSlots(pickInitialCharmSlots(activeOwnedCharms));
+    setSelected(null);
+    // Refresh shop counter only when switching active buyer or co-op mode
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeBuyer]);
 
   useEffect(() => {
     const timers = timersRef.current;
@@ -284,6 +307,7 @@ export const ShopView: React.FC<ShopViewProps> = ({
 
   const handleBuySelected = () => {
     if (!selected || vanishingKey) return;
+    const isP2 = activeBuyer === 2 && Boolean(onBuyWeaponP2 && onBuyCharmP2);
 
     if (selected.kind === 'weapon') {
       const def = getWeapon(selected.id);
@@ -291,7 +315,8 @@ export const ShopView: React.FC<ShopViewProps> = ({
       const slotIdx = selected.index;
       const slotKey = `w-${slotIdx}`;
 
-      onBuyWeapon(def.id);
+      if (isP2 && onBuyWeaponP2) onBuyWeaponP2(def.id);
+      else onBuyWeapon(def.id);
       setVanishingKey(slotKey);
       setSparkleKey(slotKey);
       setSelected(null);
@@ -302,7 +327,7 @@ export const ShopView: React.FC<ShopViewProps> = ({
         window.setTimeout(() => {
           setWeaponSlots((prevSlots) => {
             const next = [...prevSlots];
-            const updatedOwned = new Set<WeaponId>([...save.ownedWeapons, def.id]);
+            const updatedOwned = new Set<WeaponId>([...activeOwnedWeapons, def.id]);
             const alreadyShown = new Set(
               next.filter((x, i): x is WeaponId => x !== null && i !== slotIdx)
             );
@@ -325,7 +350,8 @@ export const ShopView: React.FC<ShopViewProps> = ({
     const slotIdx = selected.index;
     const slotKey = `c-${slotIdx}`;
 
-    onBuyCharm(def.id);
+    if (isP2 && onBuyCharmP2) onBuyCharmP2(def.id);
+    else onBuyCharm(def.id);
     setVanishingKey(slotKey);
     setSparkleKey(slotKey);
     setSelected(null);
@@ -336,7 +362,7 @@ export const ShopView: React.FC<ShopViewProps> = ({
       window.setTimeout(() => {
         setCharmSlots((prevSlots) => {
           const next = [...prevSlots];
-          const updatedOwned = new Set<CharmId>([...save.ownedCharms, def.id]);
+          const updatedOwned = new Set<CharmId>([...activeOwnedCharms, def.id]);
           const alreadyShown = new Set(
             next.filter((x, i): x is CharmId => x !== null && i !== slotIdx)
           );
@@ -353,8 +379,103 @@ export const ShopView: React.FC<ShopViewProps> = ({
     );
   };
 
-  const remainingWeapons = WEAPONS.filter((w) => !save.ownedWeapons.includes(w.id)).length;
-  const remainingCharms = CHARMS.filter((c) => !save.ownedCharms.includes(c.id)).length;
+  // Gamepad Left Stick / D-Pad potion selection inside the Rabbit's Shop
+  const shopGpRef = useRef({
+    coopActive,
+    buyer,
+    selected,
+    weaponSlots,
+    charmSlots,
+    vanishingKey,
+    handleBuySelected,
+    onBack,
+  });
+  shopGpRef.current = {
+    coopActive,
+    buyer,
+    selected,
+    weaponSlots,
+    charmSlots,
+    vanishingKey,
+    handleBuySelected,
+    onBack,
+  };
+
+  useEffect(() => {
+    let raf = 0;
+    const loop = () => {
+      const gp = gamepadReader.poll();
+      if (gp.connected) {
+        const s = shopGpRef.current;
+        if (!s.vanishingKey) {
+          const validCharms = s.charmSlots
+            .map((id, index) => (id ? { kind: 'charm' as const, index, id } : null))
+            .filter((x): x is { kind: 'charm'; index: number; id: CharmId } => x !== null);
+          const validWeapons = s.weaponSlots
+            .map((id, index) => (id ? { kind: 'weapon' as const, index, id } : null))
+            .filter((x): x is { kind: 'weapon'; index: number; id: WeaponId } => x !== null);
+
+          if (gp.backPressed) {
+            arcadeAudio.click();
+            if (s.selected) {
+              setSelected(null);
+            } else {
+              s.onBack();
+              return;
+            }
+          } else if (gp.swapPressed && s.coopActive) {
+            arcadeAudio.click();
+            setBuyer((prev) => (prev === 1 ? 2 : 1));
+          } else if (gp.confirmPressed && s.selected) {
+            s.handleBuySelected();
+          } else if (gp.leftPressed || gp.rightPressed || gp.upPressed || gp.downPressed) {
+            if (s.coopActive && s.buyer !== 2) {
+              arcadeAudio.click();
+              setBuyer(2);
+            } else {
+              const pickFirst = (): SelectedSlot | null =>
+                validWeapons[0] ?? validCharms[0] ?? null;
+
+              if (!s.selected) {
+                const first = pickFirst();
+                if (first) {
+                  arcadeAudio.click();
+                  setSelected(first);
+                }
+              } else if (gp.upPressed && s.selected.kind === 'weapon' && validCharms.length > 0) {
+                arcadeAudio.click();
+                const targetIdx = Math.min(s.selected.index, validCharms.length - 1);
+                setSelected(validCharms[targetIdx]);
+              } else if (gp.downPressed && s.selected.kind === 'charm' && validWeapons.length > 0) {
+                arcadeAudio.click();
+                const targetIdx = Math.min(s.selected.index, validWeapons.length - 1);
+                setSelected(validWeapons[targetIdx]);
+              } else if (gp.leftPressed || gp.rightPressed) {
+                const row = s.selected.kind === 'weapon' ? validWeapons : validCharms;
+                if (row.length > 0) {
+                  const curPos = Math.max(
+                    0,
+                    row.findIndex((item) => item.index === s.selected!.index)
+                  );
+                  const nextPos = gp.rightPressed
+                    ? (curPos + 1) % row.length
+                    : (curPos - 1 + row.length) % row.length;
+                  arcadeAudio.click();
+                  setSelected(row[nextPos]);
+                }
+              }
+            }
+          }
+        }
+      }
+      raf = requestAnimationFrame(loop);
+    };
+    raf = requestAnimationFrame(loop);
+    return () => cancelAnimationFrame(raf);
+  }, []);
+
+  const remainingWeapons = WEAPONS.filter((w) => !activeOwnedWeapons.includes(w.id)).length;
+  const remainingCharms = CHARMS.filter((c) => !activeOwnedCharms.includes(c.id)).length;
 
   const activeItemName = selectedWeapon?.name ?? selectedCharm?.name ?? '';
   const activeItemTag = selectedWeapon
@@ -370,8 +491,14 @@ export const ShopView: React.FC<ShopViewProps> = ({
   const rabbitMessage = selected
     ? activeItemName
     : remainingWeapons === 0 && remainingCharms === 0
-      ? 'Ты скупил всю лавку!'
-      : 'Нажми на зелье на прилавке!';
+      ? activeBuyer === 2
+        ? 'Магмэн скупил всю лавку!'
+        : 'Ты скупил всю лавку!'
+      : coopActive
+        ? activeBuyer === 2
+          ? 'Покупает Магмэн (синий)!'
+          : 'Покупает Капхед (красный)!'
+        : 'Нажми на зелье на прилавке!';
 
   return (
     <div className="relative flex h-[100dvh] w-full flex-col overflow-hidden bg-[#1e293b]">
@@ -386,9 +513,40 @@ export const ShopView: React.FC<ShopViewProps> = ({
           <span>На карту</span>
         </button>
 
-        <h1 className="font-display text-sm sm:text-lg font-black text-[#0e1117] truncate">
-          Лавка Кролика
-        </h1>
+        {coopActive ? (
+          <div className="flex items-center gap-1.5 rounded-xl border-[2.5px] border-[#0e1117] bg-white p-1 shadow-[0_3px_0_#0e1117]">
+            <button
+              type="button"
+              onClick={() => {
+                arcadeAudio.click();
+                setBuyer(1);
+              }}
+              className={`flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-extrabold transition-colors ${
+                activeBuyer === 1 ? 'bg-red-600 text-white' : 'text-[#0e1117] hover:bg-rose-50'
+              }`}
+            >
+              <CupheadAvatar className="h-5 w-5" />
+              <span className="hidden sm:inline">Капхед</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                arcadeAudio.click();
+                setBuyer(2);
+              }}
+              className={`flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-extrabold transition-colors ${
+                activeBuyer === 2 ? 'bg-blue-600 text-white' : 'text-[#0e1117] hover:bg-sky-50'
+              }`}
+            >
+              <MugmanAvatar className="h-5 w-5" />
+              <span className="hidden sm:inline">Магмэн</span>
+            </button>
+          </div>
+        ) : (
+          <h1 className="font-display text-sm sm:text-lg font-black text-[#0e1117] truncate">
+            Лавка Кролика
+          </h1>
+        )}
 
         <div className="ink-panel-sm flex items-center gap-1.5 rounded-xl bg-amber-300 px-2.5 sm:px-3 py-2 text-xs sm:text-sm font-extrabold text-[#0e1117] whitespace-nowrap">
           <Coins className="h-4 w-4" />
@@ -780,7 +938,7 @@ export const ShopView: React.FC<ShopViewProps> = ({
                       onClick={() => handleSelectCharm(idx, charm.id)}
                       aria-label={`Способность ${charm.name}, ${charm.price} монет`}
                       className={`group relative z-20 flex h-[74px] w-[66px] sm:h-[86px] sm:w-[76px] flex-col items-center justify-end rounded-xl focus:outline-none ${
-                        isSelected ? 'z-30' : ''
+                        isSelected ? 'z-30 ring-4 ring-amber-300 bg-amber-200/35' : ''
                       }`}
                     >
                       {showSparkle && (
@@ -903,7 +1061,7 @@ export const ShopView: React.FC<ShopViewProps> = ({
                     onClick={() => handleSelectWeapon(idx, weapon.id)}
                     aria-label={`Оружие ${weapon.name}, ${weapon.price} монет`}
                     className={`group relative z-20 flex h-[92px] sm:h-[108px] w-full max-w-[112px] flex-col items-center justify-end rounded-2xl focus:outline-none ${
-                      isSelected ? 'z-30' : ''
+                      isSelected ? 'z-30 ring-4 ring-amber-300 bg-amber-200/30' : ''
                     }`}
                   >
                     {/* Coaster shadow under bottle */}
@@ -1005,15 +1163,17 @@ export const ShopView: React.FC<ShopViewProps> = ({
             ) : (
               <div className="flex flex-wrap items-center justify-center gap-x-5 gap-y-1 text-center text-xs sm:text-sm font-bold text-amber-100">
                 <span>
-                  Оружие: <strong className="text-amber-300 font-mono-num">{save.ownedWeapons.length}/{WEAPONS.length}</strong>
+                  Оружие: <strong className="text-amber-300 font-mono-num">{activeOwnedWeapons.length}/{WEAPONS.length}</strong>
                 </span>
                 <span aria-hidden="true" className="text-amber-400/50">•</span>
                 <span>
-                  Способности: <strong className="text-amber-300 font-mono-num">{save.ownedCharms.length}/{CHARMS.length}</strong>
+                  Способности: <strong className="text-amber-300 font-mono-num">{activeOwnedCharms.length}/{CHARMS.length}</strong>
                 </span>
                 <span aria-hidden="true" className="hidden sm:inline text-amber-400/50">•</span>
                 <span className="text-amber-200/90">
-                  Надеть купленное можно в «Экипировке» на острове
+                  {coopActive
+                    ? 'Стик/LB переключают покупателя · Кто купил, тот и носит'
+                    : 'Надеть купленное можно в «Экипировке» на острове'}
                 </span>
               </div>
             )}

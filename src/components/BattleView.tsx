@@ -24,6 +24,7 @@ import {
   SaveData,
   StageId,
 } from '../game/types';
+import { CupheadAvatar, MugmanAvatar } from './CharacterArt';
 import { TouchControls } from './TouchControls';
 
 const ROULETTE_GRADES: Grade[] = ['C', 'B', 'A', 'A+', 'S'];
@@ -42,6 +43,7 @@ interface BattleViewProps {
   save: SaveData;
   showTouch: boolean;
   gamepadConnected?: boolean;
+  coopActive?: boolean;
   onFinish: (result: BattleResult) => BattleResult;
   onRetry: () => void;
   onBackToMap: () => void;
@@ -54,6 +56,7 @@ export const BattleView: React.FC<BattleViewProps> = ({
   save,
   showTouch,
   gamepadConnected = false,
+  coopActive = false,
   onFinish,
   onRetry,
   onBackToMap,
@@ -106,6 +109,11 @@ export const BattleView: React.FC<BattleViewProps> = ({
     swap: false,
   });
 
+  const coopActiveRef = useRef(coopActive);
+  coopActiveRef.current = coopActive;
+  const saveRef = useRef(save);
+  saveRef.current = save;
+
   const gpRef = useRef({
     x: 0,
     y: 0,
@@ -117,7 +125,10 @@ export const BattleView: React.FC<BattleViewProps> = ({
   const pushInput = () => {
     const k = kbRef.current;
     const t = touchRef.current;
-    const g = gpRef.current;
+    // When co-op is active, Gamepad belongs to Mugman (P2), Keyboard belongs to Cuphead (P1)
+    const g = coopActiveRef.current
+      ? { x: 0, y: 0, jumpHeld: false, shootHeld: false, duckHeld: false }
+      : gpRef.current;
     const mx =
       Math.abs(g.x) > 0.14
         ? g.x
@@ -170,7 +181,11 @@ export const BattleView: React.FC<BattleViewProps> = ({
     const engine: BattleEngine | RunGunEngine =
       stageId === 'run_gun'
         ? new RunGunEngine(canvas, engineOpts)
-        : new BattleEngine(canvas, engineOpts);
+        : new BattleEngine(canvas, {
+            ...engineOpts,
+            coopActive: coopActiveRef.current,
+            p2Inventory: saveRef.current.p2,
+          });
     engineRef.current = engine;
     engine.start();
 
@@ -262,6 +277,31 @@ export const BattleView: React.FC<BattleViewProps> = ({
             onBackToMap();
             return;
           }
+        } else if (coopActiveRef.current) {
+          // Co-op mode: route Gamepad strictly to Mugman (P2) and keep Cuphead (P1) on Keyboard
+          if (
+            gpRef.current.x !== 0 ||
+            gpRef.current.y !== 0 ||
+            gpRef.current.jumpHeld ||
+            gpRef.current.shootHeld ||
+            gpRef.current.duckHeld
+          ) {
+            gpRef.current = { x: 0, y: 0, jumpHeld: false, shootHeld: false, duckHeld: false };
+            pushInput();
+          }
+          if (engine instanceof BattleEngine) {
+            engine.setInput2({
+              moveX: gp.moveX,
+              moveY: gp.moveY,
+              jumpHeld: gp.jumpHeld,
+              jumpPressed: gp.jumpPressed,
+              shootHeld: gp.shootHeld,
+              dashPressed: gp.dashPressed,
+              exPressed: gp.exPressed,
+              swapPressed: gp.swapPressed,
+              duckHeld: gp.duckHeld,
+            });
+          }
         } else {
           gpRef.current.x = gp.moveX;
           gpRef.current.y = gp.moveY;
@@ -314,6 +354,16 @@ export const BattleView: React.FC<BattleViewProps> = ({
     engineRef.current?.setGraphics(save.settings.graphics);
     engineRef.current?.setAutoFire(save.settings.autoFire);
   }, [save.settings.graphics, save.settings.autoFire]);
+
+  // Spawn Mugman immediately if Player 2 joins mid-battle
+  useEffect(() => {
+    if (coopActive && engineRef.current instanceof BattleEngine) {
+      engineRef.current.activateCoop(saveRef.current.p2);
+      gpRef.current = { x: 0, y: 0, jumpHeld: false, shootHeld: false, duckHeld: false };
+      pushInput();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [coopActive]);
 
   // Smooth spinning grade roulette on victory before slamming onto the real earned grade
   useEffect(() => {
@@ -372,8 +422,12 @@ export const BattleView: React.FC<BattleViewProps> = ({
   };
 
   const exCards = Math.floor(hud.exCharge / 100);
+  const p2ExCards = Math.floor((hud.p2ExCharge ?? 0) / 100);
   const bossPct = Math.max(0, Math.min(100, (hud.bossHp / Math.max(1, hud.bossMaxHp)) * 100));
   const activeW = getWeapon(hud.activeWeapon);
+  const p2ActiveW = getWeapon(hud.p2ActiveWeapon ?? 'peashooter');
+  const p1Inactive = Boolean(hud.p1Ghost || hud.p1Dead);
+  const p2Inactive = Boolean(hud.p2Ghost || hud.p2Dead);
 
   return (
     <div className="relative h-[100dvh] w-full overflow-hidden bg-[#0e1525]">
@@ -381,25 +435,32 @@ export const BattleView: React.FC<BattleViewProps> = ({
 
       {/* Top Combat HUD */}
       <div className="pointer-events-none fixed inset-x-0 top-0 z-20 flex items-start justify-between gap-2 safe-px safe-pt">
-        {/* Left: HP hearts & EX cards */}
-        <div className="flex flex-col gap-1.5">
-          <div className="ink-panel-sm flex items-center gap-1.5 rounded-xl bg-white/95 px-2.5 py-1.5">
-            {Array.from({ length: hud.playerMaxHp }).map((_, i) => (
-              <Heart
-                key={i}
-                className={`h-5 w-5 transition-transform ${
-                  i < hud.playerHp
-                    ? 'fill-rose-500 text-[#0e1117] scale-100'
-                    : 'fill-slate-200 text-slate-400 scale-90'
-                }`}
-              />
-            ))}
-            <span aria-hidden="true" className="mx-1 text-slate-300">|</span>
+        {/* Left: Cuphead (Red) HP hearts & EX cards */}
+        <div className={`flex flex-col gap-1 transition-opacity ${p1Inactive ? 'opacity-70' : ''}`}>
+          <div className="ink-panel-sm flex items-center gap-1.5 rounded-xl border-rose-700 bg-rose-50/95 px-2 py-1">
+            {hud.coopActive && (
+              <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border-2 border-[#0e1117] bg-rose-500 p-0.5">
+                <CupheadAvatar className="h-full w-full" />
+              </div>
+            )}
+            <div className="flex items-center gap-1">
+              {Array.from({ length: hud.playerMaxHp }).map((_, i) => (
+                <Heart
+                  key={i}
+                  className={`h-4 w-4 sm:h-5 sm:w-5 transition-transform ${
+                    i < hud.playerHp
+                      ? 'fill-rose-500 text-[#0e1117] scale-100'
+                      : 'fill-slate-200 text-slate-400 scale-90'
+                  }`}
+                />
+              ))}
+            </div>
+            <span aria-hidden="true" className="hidden sm:inline mx-0.5 text-rose-200">|</span>
             <span
-              className="text-xs font-extrabold whitespace-nowrap"
-              style={{ color: activeW.color }}
+              className="hidden sm:inline text-xs font-extrabold whitespace-nowrap"
+              style={{ color: hud.p1Ghost ? '#db2777' : hud.p1Dead ? '#64748b' : activeW.color }}
             >
-              {activeW.name}
+              {hud.p1Ghost ? 'ДУША' : hud.p1Dead ? 'ВЫБЫЛ' : activeW.name}
             </span>
           </div>
 
@@ -409,16 +470,16 @@ export const BattleView: React.FC<BattleViewProps> = ({
               return (
                 <div
                   key={i}
-                  className="relative h-5 w-7 overflow-hidden rounded-md border-2 border-[#0e1117] bg-white/75"
+                  className="relative h-4 w-6 sm:h-5 sm:w-7 overflow-hidden rounded-md border-2 border-[#0e1117] bg-white/80"
                 >
                   <div
                     className={`h-full transition-all duration-100 ${
-                      exCards >= 5 ? 'bg-gradient-to-r from-amber-300 to-pink-500' : 'bg-amber-400'
+                      exCards >= 5 ? 'bg-gradient-to-r from-rose-400 to-amber-300' : 'bg-rose-500'
                     }`}
                     style={{ width: `${fill * 100}%` }}
                   />
                   {fill >= 1 && (
-                    <Zap className="absolute inset-0 m-auto h-3 w-3 fill-[#0e1117] text-[#0e1117]" />
+                    <Zap className="absolute inset-0 m-auto h-3 w-3 fill-white text-[#0e1117]" />
                   )}
                 </div>
               );
@@ -427,7 +488,7 @@ export const BattleView: React.FC<BattleViewProps> = ({
         </div>
 
         {/* Center: Boss Health Bar or Tutorial Prompt */}
-        <div className="flex-1 max-w-md px-1">
+        <div className="flex-1 max-w-md px-1 min-w-0">
           {stageId === 'tutorial' ? (
             <div className="ink-panel-sm mx-auto w-full rounded-xl bg-white/95 px-3 py-2 text-center">
               <div className="text-[11px] font-extrabold text-emerald-600">
@@ -474,16 +535,69 @@ export const BattleView: React.FC<BattleViewProps> = ({
           )}
         </div>
 
-        {/* Right: Timer & Pause */}
-        <div className="pointer-events-auto flex items-center gap-2">
-          <div className="ink-panel-sm hidden sm:flex items-center gap-1.5 rounded-xl bg-white/95 px-2.5 py-2 text-xs font-extrabold text-[#0e1117]">
-            <span className="font-mono-num">{hud.timeSec.toFixed(1)}с</span>
-          </div>
+        {/* Right: Mugman (Blue) HUD (in Co-op) + Timer & Pause */}
+        <div className="pointer-events-auto flex items-start gap-2">
+          {hud.coopActive && (
+            <div className={`pointer-events-none flex flex-col items-end gap-1 transition-opacity ${p2Inactive ? 'opacity-70' : ''}`}>
+              <div className="ink-panel-sm flex items-center gap-1.5 rounded-xl border-blue-700 bg-sky-50/95 px-2 py-1">
+                <span
+                  className="hidden sm:inline text-xs font-extrabold whitespace-nowrap"
+                  style={{ color: hud.p2Ghost ? '#db2777' : hud.p2Dead ? '#64748b' : p2ActiveW.color }}
+                >
+                  {hud.p2Ghost ? 'ДУША' : hud.p2Dead ? 'ВЫБЫЛ' : p2ActiveW.name}
+                </span>
+                <span aria-hidden="true" className="hidden sm:inline mx-0.5 text-sky-200">|</span>
+                <div className="flex items-center gap-1">
+                  {Array.from({ length: hud.p2MaxHp ?? 3 }).map((_, i) => (
+                    <Heart
+                      key={i}
+                      className={`h-4 w-4 sm:h-5 sm:w-5 transition-transform ${
+                        i < (hud.p2Hp ?? 0)
+                          ? 'fill-sky-500 text-[#0e1117] scale-100'
+                          : 'fill-slate-200 text-slate-400 scale-90'
+                      }`}
+                    />
+                  ))}
+                </div>
+                <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border-2 border-[#0e1117] bg-blue-600 p-0.5">
+                  <MugmanAvatar className="h-full w-full" />
+                </div>
+              </div>
+
+              <div className="flex items-center gap-1">
+                {Array.from({ length: 5 }).map((_, i) => {
+                  const fill = Math.max(0, Math.min(1, ((hud.p2ExCharge ?? 0) - i * 100) / 100));
+                  return (
+                    <div
+                      key={i}
+                      className="relative h-4 w-6 sm:h-5 sm:w-7 overflow-hidden rounded-md border-2 border-[#0e1117] bg-white/80"
+                    >
+                      <div
+                        className={`h-full transition-all duration-100 ${
+                          p2ExCards >= 5 ? 'bg-gradient-to-r from-sky-400 to-cyan-200' : 'bg-blue-500'
+                        }`}
+                        style={{ width: `${fill * 100}%` }}
+                      />
+                      {fill >= 1 && (
+                        <Zap className="absolute inset-0 m-auto h-3 w-3 fill-white text-[#0e1117]" />
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {!hud.coopActive && (
+            <div className="ink-panel-sm hidden sm:flex items-center gap-1.5 rounded-xl bg-white/95 px-2.5 py-2 text-xs font-extrabold text-[#0e1117]">
+              <span className="font-mono-num">{hud.timeSec.toFixed(1)}с</span>
+            </div>
+          )}
           <button
             type="button"
             onClick={togglePause}
             aria-label="Пауза"
-            className="ink-btn flex h-11 w-11 items-center justify-center rounded-xl bg-white text-[#0e1117]"
+            className="ink-btn flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-white text-[#0e1117]"
           >
             <Pause className="h-5 w-5" />
           </button>
@@ -508,15 +622,17 @@ export const BattleView: React.FC<BattleViewProps> = ({
       {/* Subtle desktop / gamepad keybind hint */}
       {!showTouch && !result && !paused && (
         <div className="pointer-events-none fixed bottom-3 left-1/2 z-10 hidden -translate-x-1/2 md:block rounded-lg bg-[#0e1117]/65 px-3 py-1 text-[11px] font-medium text-white/90 whitespace-nowrap">
-          {gamepadConnected
-            ? 'Стик/D-Pad движение · A прыжок/пари · X/RT огонь · Y/RB рывок · B супер · LB оружие · Start пауза'
-            : stageId === 'sky_baron'
-              ? save.equippedCharm === 'astral_cookie'
-                ? 'WASD/Стрелки полёт · Z огонь · Shift бочка-пари · V/E авиабомба'
-                : 'WASD/Стрелки полёт · Z огонь · Shift уклонение · V/E авиабомба'
-              : save.equippedCharm === 'astral_cookie'
-                ? 'WASD/Стрелки · Z огонь · Space 2× прыжок · Shift рывок-пари · V/E супер · Q смена оружия'
-                : 'WASD/Стрелки · Z огонь · Space/X прыжок и пари · Shift рывок · V/E супер · Q смена оружия'}
+          {hud.coopActive
+            ? 'Клавиатура: Капхед (красный) · Геймпад: Магмэн (синий) · Парируй розовую душу брата!'
+            : gamepadConnected
+              ? 'Стик/D-Pad движение · A прыжок/пари · X/RT огонь · Y/RB рывок · B супер · LB оружие · Start пауза'
+              : stageId === 'sky_baron'
+                ? save.equippedCharm === 'astral_cookie'
+                  ? 'WASD/Стрелки полёт · Z огонь · Shift бочка-пари · V/E авиабомба'
+                  : 'WASD/Стрелки полёт · Z огонь · Shift уклонение · V/E авиабомба'
+                : save.equippedCharm === 'astral_cookie'
+                  ? 'WASD/Стрелки · Z огонь · Space 2× прыжок · Shift рывок-пари · V/E супер · Q смена оружия'
+                  : 'WASD/Стрелки · Z огонь · Space/X прыжок и пари · Shift рывок · V/E супер · Q смена оружия'}
         </div>
       )}
 

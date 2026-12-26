@@ -1,5 +1,6 @@
 import { arcadeAudio } from './audio';
 import { ASSETS, BOSSES, DIFFICULTY_META, getBoss, getWeapon } from './catalog';
+import { drawMugmanCharacter, drawMugmanPlane, drawPlayerGhost } from './coopRender';
 import {
   BattleHudSnapshot,
   BattleResult,
@@ -10,6 +11,7 @@ import {
   Grade,
   GraphicsQuality,
   InputState,
+  PlayerInventory,
   StageId,
   WeaponId,
 } from './types';
@@ -45,6 +47,7 @@ interface PlayerBullet {
   isEx?: boolean;
   pierce?: boolean;
   hitIds?: number;
+  owner?: 1 | 2;
 }
 
 interface EnemyBullet {
@@ -137,6 +140,8 @@ interface BattleOptions {
   equippedCharm: CharmId | null;
   graphics: GraphicsQuality;
   autoFire: boolean;
+  coopActive?: boolean;
+  p2Inventory?: PlayerInventory;
   onHudUpdate: (snapshot: BattleHudSnapshot) => void;
   onFinish: (result: BattleResult) => void;
 }
@@ -203,6 +208,9 @@ export class BattleEngine {
   private bossPhase = 1;
   private totalPhases = 3;
   private bossHitFlash = 0;
+  private bossShootAnim = 0;
+  private bossShootFlashX = 0;
+  private bossShootFlashY = 0;
   private bossAttackTimer = 1.4;
   private bossPatternIdx = 0;
   private bossAnim = 0;
@@ -266,8 +274,61 @@ export class BattleEngine {
   private hurtRecoil = 0;
   private shootRecoil = 0;
 
-  // Input ref
+  // Two-Player Co-op (Mugman) state
+  private coopActive = false;
+  private p1Ghost = { active: false, x: 0, y: 0, gone: false };
+  private p2Ghost = { active: false, x: 0, y: 0, gone: false };
+  private p2 = {
+    x: 155,
+    y: GROUND_Y,
+    vx: 0,
+    vy: 0,
+    facing: 1,
+    aimX: 1,
+    aimY: 0,
+    onGround: true,
+    ducking: false,
+    coyoteTimer: 0,
+    jumpBuffer: 0,
+    airJumpsLeft: 0,
+    planeTilt: 0,
+    dashTimer: 0,
+    dashCd: 0,
+    invulnTimer: 0,
+    hp: 3,
+    maxHp: 3,
+    exCharge: 0,
+    primaryWeapon: 'peashooter' as WeaponId,
+    secondaryWeapon: null as WeaponId | null,
+    activeWeapon: 'peashooter' as WeaponId,
+    equippedCharm: null as CharmId | null,
+    isChalice: false,
+    fireCd: 0,
+    chargeTime: 0,
+    wasCharging: false,
+    muzzleFlash: 0,
+    runCycle: 0,
+    squashX: 1,
+    squashY: 1,
+    parryFlash: 0,
+    hurtRecoil: 0,
+    shootRecoil: 0,
+    blinkTimer: 2.1,
+  };
+
+  // Input refs
   private input: InputState = {
+    moveX: 0,
+    moveY: 0,
+    jumpHeld: false,
+    jumpPressed: false,
+    shootHeld: false,
+    dashPressed: false,
+    exPressed: false,
+    swapPressed: false,
+    duckHeld: false,
+  };
+  private input2: InputState = {
     moveX: 0,
     moveY: 0,
     jumpHeld: false,
@@ -291,6 +352,10 @@ export class BattleEngine {
     this.isChalice = opts.equippedCharm === 'astral_cookie';
     this.maxHp = opts.equippedCharm === 'extra_heart' || this.isChalice ? 4 : 3;
     this.hp = this.maxHp;
+
+    if (opts.coopActive) {
+      this.initP2(opts.p2Inventory);
+    }
 
     const meta = DIFFICULTY_META[opts.difficulty];
     if (opts.stageId === 'tutorial') {
@@ -460,6 +525,49 @@ export class BattleEngine {
     if (next.swapPressed) this.input.swapPressed = true;
   }
 
+  public setInput2(next: InputState): void {
+    this.input2.moveX = next.moveX;
+    this.input2.moveY = next.moveY;
+    this.input2.jumpHeld = next.jumpHeld;
+    this.input2.shootHeld = next.shootHeld;
+    this.input2.duckHeld = next.duckHeld;
+    if (next.jumpPressed) this.input2.jumpPressed = true;
+    if (next.dashPressed) this.input2.dashPressed = true;
+    if (next.exPressed) this.input2.exPressed = true;
+    if (next.swapPressed) this.input2.swapPressed = true;
+  }
+
+  private initP2(inv?: PlayerInventory): void {
+    this.coopActive = true;
+    this.p2Ghost = { active: false, x: 0, y: 0, gone: false };
+    const primary = inv?.equippedPrimary ?? 'peashooter';
+    const secondary = inv?.equippedSecondary ?? null;
+    const charm = inv?.equippedCharm ?? null;
+    const isChalice = charm === 'astral_cookie';
+    const maxHp = charm === 'extra_heart' || isChalice ? 4 : 3;
+    this.p2.primaryWeapon = primary;
+    this.p2.secondaryWeapon = secondary;
+    this.p2.activeWeapon = primary;
+    this.p2.equippedCharm = charm;
+    this.p2.isChalice = isChalice;
+    this.p2.maxHp = maxHp;
+    this.p2.hp = maxHp;
+    this.p2.exCharge = 0;
+    this.p2.x = Math.max(80, Math.min(ARENA_W - 80, this.px - 44));
+    this.p2.y = this.isPlane ? this.py + 58 : Math.min(GROUND_Y, this.py);
+    this.p2.vx = 0;
+    this.p2.vy = 0;
+    this.p2.invulnTimer = 1.6;
+  }
+
+  public activateCoop(inv?: PlayerInventory): void {
+    if (this.coopActive) return;
+    this.initP2(inv);
+    this.spawnRing(this.p2.x, this.p2.y - 34, '#38bdf8');
+    this.spawnBurst(this.p2.x, this.p2.y - 34, 14, '#60a5fa');
+    this.emitHud();
+  }
+
   public setGraphics(q: GraphicsQuality): void {
     this.opts.graphics = q;
     this.resize();
@@ -614,9 +722,19 @@ export class BattleEngine {
     }
 
     const edges = this.consumeEdges();
+    const edges2 = {
+      jump: this.input2.jumpPressed,
+      dash: this.input2.dashPressed,
+      ex: this.input2.exPressed,
+      swap: this.input2.swapPressed,
+    };
+    this.input2.jumpPressed = false;
+    this.input2.dashPressed = false;
+    this.input2.exPressed = false;
+    this.input2.swapPressed = false;
 
-    // Weapon swap
-    if (edges.swap && this.opts.secondaryWeapon) {
+    // Weapon swap (P1)
+    if (this.hp > 0 && edges.swap && this.opts.secondaryWeapon) {
       this.activeWeapon =
         this.activeWeapon === this.opts.primaryWeapon
           ? this.opts.secondaryWeapon
@@ -626,12 +744,32 @@ export class BattleEngine {
       this.spawnBurst(this.px, this.py - 34, 6, getWeapon(this.activeWeapon).color);
     }
 
-    // Passive coffee charm EX fill
-    if (this.opts.equippedCharm === 'coffee_ex') {
-      this.exCharge = Math.min(500, this.exCharge + dt * 20);
+    // Weapon swap (P2 Mugman)
+    if (this.coopActive && this.p2.hp > 0 && edges2.swap && this.p2.secondaryWeapon) {
+      this.p2.activeWeapon =
+        this.p2.activeWeapon === this.p2.primaryWeapon
+          ? this.p2.secondaryWeapon
+          : this.p2.primaryWeapon;
+      this.p2.chargeTime = 0;
+      arcadeAudio.click();
+      this.spawnBurst(this.p2.x, this.p2.y - 34, 6, getWeapon(this.p2.activeWeapon).color);
     }
 
-    this.updatePlayer(dt, edges);
+    // Passive coffee charm EX fill
+    if (this.hp > 0 && this.opts.equippedCharm === 'coffee_ex') {
+      this.exCharge = Math.min(500, this.exCharge + dt * 20);
+    }
+    if (this.coopActive && this.p2.hp > 0 && this.p2.equippedCharm === 'coffee_ex') {
+      this.p2.exCharge = Math.min(500, this.p2.exCharge + dt * 20);
+    }
+
+    if (this.hp > 0) {
+      this.updatePlayer(dt, edges);
+    }
+    if (this.coopActive && this.p2.hp > 0) {
+      this.updatePlayer2(dt, edges2);
+    }
+    this.updateGhosts(dt);
     if (this.opts.stageId === 'tutorial') {
       this.updateTutorial(dt);
     } else {
@@ -766,21 +904,21 @@ export class BattleEngine {
       return;
     }
 
-    if (mx > 0.14) this.facing = 1;
-    else if (mx < -0.14) this.facing = -1;
+    // Require deliberate horizontal deflection (especially in midair) so stick wobble/snapback never flips facing away from the boss
+    const faceThreshold = this.onGround ? 0.24 : 0.30;
+    if (mx > faceThreshold) this.facing = 1;
+    else if (mx < -faceThreshold) this.facing = -1;
 
-    // 8-way aim direction
-    if (Math.abs(mx) > 0.15 || my < -0.25 || (!this.onGround && my > 0.35)) {
-      const len = Math.hypot(mx, my);
-      if (len > 0.2) {
-        // Snap cleanly to 8 directions
-        const ang = Math.round(Math.atan2(my, mx) / (Math.PI / 4)) * (Math.PI / 4);
-        this.aimX = Math.cos(ang);
-        this.aimY = Math.sin(ang);
-      } else {
-        this.aimX = this.facing;
-        this.aimY = 0;
-      }
+    // 8-way aim direction (ignore tiny horizontal noise when aiming straight up/down)
+    const aimMx = Math.abs(mx) > faceThreshold ? mx : 0;
+    const aimMy = my < -0.28 || (!this.onGround && my > 0.38) ? my : 0;
+    if (aimMx !== 0 || aimMy !== 0) {
+      const effX = aimMx !== 0 ? aimMx : aimMy !== 0 ? 0 : this.facing;
+      const ang = Math.round(Math.atan2(aimMy, effX) / (Math.PI / 4)) * (Math.PI / 4);
+      this.aimX = Math.cos(ang);
+      this.aimY = Math.sin(ang);
+      if (Math.abs(this.aimX) < 0.05) this.aimX = 0;
+      if (Math.abs(this.aimY) < 0.05) this.aimY = 0;
     } else {
       this.aimX = this.facing;
       this.aimY = 0;
@@ -1231,6 +1369,22 @@ export class BattleEngine {
     const cx = this.px;
     const cy = this.isPlane ? this.py : this.py - 34;
     const bonus = explicitPress ? (this.isChalice ? 26 : 18) : 0;
+
+    // Co-op: parry fallen brother Mugman's floating soul to revive him!
+    if (this.coopActive && this.p2Ghost.active && !this.p2Ghost.gone) {
+      if (Math.hypot(this.p2Ghost.x - cx, this.p2Ghost.y - cy) <= PARRY_RADIUS + 38 + bonus) {
+        this.revivePlayer(2);
+        if (!this.isPlane) {
+          this.pvy = this.isChalice ? -560 : JUMP_VEL * 0.94;
+          if (this.isChalice) this.airJumpsLeft = 1;
+        }
+        this.exCharge = Math.min(500, this.exCharge + 100);
+        this.parries += 1;
+        this.parryFlash = 0.28;
+        return true;
+      }
+    }
+
     for (let i = this.enemyBullets.length - 1; i >= 0; i--) {
       const b = this.enemyBullets[i];
       if (!b.parryable || b.parried) continue;
@@ -1260,9 +1414,475 @@ export class BattleEngine {
     return false;
   }
 
+  private tryParry2(explicitPress: boolean): boolean {
+    const cx = this.p2.x;
+    const cy = this.isPlane ? this.p2.y : this.p2.y - 34;
+    const bonus = explicitPress ? (this.p2.isChalice ? 26 : 18) : 0;
+
+    // Co-op: Mugman parries fallen brother Cuphead's floating soul to revive him!
+    if (this.p1Ghost.active && !this.p1Ghost.gone) {
+      if (Math.hypot(this.p1Ghost.x - cx, this.p1Ghost.y - cy) <= PARRY_RADIUS + 38 + bonus) {
+        this.revivePlayer(1);
+        if (!this.isPlane) {
+          this.p2.vy = this.p2.isChalice ? -560 : JUMP_VEL * 0.94;
+          if (this.p2.isChalice) this.p2.airJumpsLeft = 1;
+        }
+        this.p2.exCharge = Math.min(500, this.p2.exCharge + 100);
+        this.parries += 1;
+        this.p2.parryFlash = 0.28;
+        return true;
+      }
+    }
+
+    for (let i = this.enemyBullets.length - 1; i >= 0; i--) {
+      const b = this.enemyBullets[i];
+      if (!b.parryable || b.parried) continue;
+      if (Math.hypot(b.x - cx, b.y - cy) <= b.radius + PARRY_RADIUS + bonus) {
+        b.parried = true;
+        b.life = 0;
+        if (this.isPlane) {
+          this.p2.invulnTimer = Math.max(this.p2.invulnTimer, 0.22);
+        } else {
+          this.p2.vy = this.p2.isChalice ? -540 : JUMP_VEL * 0.92;
+          if (this.p2.isChalice) this.p2.airJumpsLeft = 1;
+        }
+        this.p2.exCharge = Math.min(500, this.p2.exCharge + 100);
+        this.parries += 1;
+        this.p2.parryFlash = 0.26;
+        this.hitstop = 0.07;
+        this.shakeMag = 6;
+        arcadeAudio.parry();
+        this.spawnRing(b.x, b.y, '#ff2e97');
+        this.spawnBurst(b.x, b.y, 14, '#ff2e97');
+        this.enemyBullets.splice(i, 1);
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private revivePlayer(who: 1 | 2): void {
+    this.hitstop = 0.08;
+    this.shakeMag = 8;
+    arcadeAudio.parry();
+    if (who === 1) {
+      this.hp = 1;
+      this.px = Math.max(60, Math.min(ARENA_W - 60, this.p1Ghost.x));
+      this.py = this.isPlane ? Math.max(80, Math.min(ARENA_H - 80, this.p1Ghost.y)) : Math.min(GROUND_Y, Math.max(120, this.p1Ghost.y + 34));
+      this.pvy = this.isPlane ? 0 : -420;
+      this.invulnTimer = 2.0;
+      this.p1Ghost.active = false;
+      this.p1Ghost.gone = false;
+      this.spawnRing(this.px, this.py - 34, '#ff2e97');
+      this.spawnBurst(this.px, this.py - 34, 18, '#facc15');
+    } else {
+      this.p2.hp = 1;
+      this.p2.x = Math.max(60, Math.min(ARENA_W - 60, this.p2Ghost.x));
+      this.p2.y = this.isPlane ? Math.max(80, Math.min(ARENA_H - 80, this.p2Ghost.y)) : Math.min(GROUND_Y, Math.max(120, this.p2Ghost.y + 34));
+      this.p2.vy = this.isPlane ? 0 : -420;
+      this.p2.invulnTimer = 2.0;
+      this.p2Ghost.active = false;
+      this.p2Ghost.gone = false;
+      this.spawnRing(this.p2.x, this.p2.y - 34, '#38bdf8');
+      this.spawnBurst(this.p2.x, this.p2.y - 34, 18, '#facc15');
+    }
+    this.setBanner('БРАТ СПАСЁН!', 1.35);
+  }
+
+  private updateGhosts(dt: number): void {
+    const floatSpeed = 76;
+    if (this.p1Ghost.active && !this.p1Ghost.gone) {
+      this.p1Ghost.y -= floatSpeed * dt;
+      this.p1Ghost.x = Math.max(70, Math.min(ARENA_W - 70, this.p1Ghost.x + Math.sin(this.elapsed * 5.2) * 38 * dt));
+      if (this.p1Ghost.y < -70) {
+        this.p1Ghost.active = false;
+        this.p1Ghost.gone = true;
+      }
+    }
+    if (this.p2Ghost.active && !this.p2Ghost.gone) {
+      this.p2Ghost.y -= floatSpeed * dt;
+      this.p2Ghost.x = Math.max(70, Math.min(ARENA_W - 70, this.p2Ghost.x + Math.cos(this.elapsed * 5.0) * 38 * dt));
+      if (this.p2Ghost.y < -70) {
+        this.p2Ghost.active = false;
+        this.p2Ghost.gone = true;
+      }
+    }
+  }
+
+  private updatePlayer2(dt: number, edges: { jump: boolean; dash: boolean; ex: boolean }): void {
+    const p = this.p2;
+    const mx = Math.abs(this.input2.moveX) > 0.14 ? this.input2.moveX : 0;
+    const my = Math.abs(this.input2.moveY) > 0.14 ? this.input2.moveY : 0;
+
+    if (p.dashCd > 0) p.dashCd -= dt;
+    if (p.invulnTimer > 0) p.invulnTimer -= dt;
+    if (p.fireCd > 0) p.fireCd -= dt;
+    if (p.muzzleFlash > 0) p.muzzleFlash -= dt;
+    if (p.parryFlash > 0) p.parryFlash -= dt;
+    if (p.hurtRecoil > 0) p.hurtRecoil = Math.max(0, p.hurtRecoil - dt * 4);
+    if (p.shootRecoil > 0) p.shootRecoil = Math.max(0, p.shootRecoil - dt * 8);
+    p.blinkTimer -= dt;
+    if (p.blinkTimer < -0.14) p.blinkTimer = 2.2 + Math.random() * 2.4;
+
+    if (this.isPlane) {
+      p.facing = 1;
+      p.aimX = 1;
+      p.aimY = 0;
+      p.ducking = false;
+      p.onGround = false;
+      if (edges.jump && !p.isChalice) this.tryParry2(true);
+      if (edges.dash && p.dashCd <= 0 && p.dashTimer <= 0) {
+        p.dashTimer = DASH_DURATION;
+        p.dashCd = DASH_COOLDOWN * 0.9;
+        arcadeAudio.dash();
+        if (p.isChalice) {
+          p.parryFlash = 0.28;
+          this.tryParry2(true);
+        } else if (p.equippedCharm === 'smoke_dash') {
+          p.invulnTimer = Math.max(p.invulnTimer, DASH_DURATION + 0.1);
+        }
+      }
+      if (p.dashTimer > 0) {
+        p.dashTimer -= dt;
+        const len = Math.hypot(mx, my);
+        p.vx = (len > 0.2 ? mx / len : 1) * 860;
+        p.vy = (len > 0.2 ? my / len : 0) * 640;
+        if (p.isChalice) this.tryParry2(true);
+        if (p.equippedCharm === 'smoke_dash') p.invulnTimer = Math.max(p.invulnTimer, 0.06);
+      } else {
+        p.vx = mx * 490;
+        p.vy = my * 460;
+      }
+      p.x = Math.max(66, Math.min(ARENA_W - 210, p.x + p.vx * dt));
+      p.y = Math.max(70, Math.min(ARENA_H - 72, p.y + p.vy * dt));
+      p.planeTilt += (Math.max(-0.34, Math.min(0.34, p.vy / 1100)) - p.planeTilt) * Math.min(1, dt * 14);
+      if (p.equippedCharm === 'auto_parry') this.tryParry2(false);
+      if (edges.ex && p.exCharge >= 100) this.fireExSpecial2();
+      if ((this.input2.shootHeld || this.opts.autoFire) && p.fireCd <= 0) {
+        p.fireCd = 0.095;
+        p.muzzleFlash = 0.05;
+        p.shootRecoil = 1;
+        const col = p.isChalice ? '#fbbf24' : '#38bdf8';
+        for (const oy of [-9, 9]) {
+          this.playerBullets.push({
+            x: p.x + 48,
+            y: p.y + oy,
+            vx: 1180,
+            vy: oy * 0.4,
+            radius: 7.5,
+            damage: 11.5,
+            color: col,
+            accent: '#ffffff',
+            weapon: 'peashooter',
+            life: 1.2,
+            maxLife: 1.2,
+            owner: 2,
+          });
+        }
+      }
+      return;
+    }
+
+    const faceThreshold = p.onGround ? 0.24 : 0.30;
+    if (mx > faceThreshold) p.facing = 1;
+    else if (mx < -faceThreshold) p.facing = -1;
+
+    const aimMx = Math.abs(mx) > faceThreshold ? mx : 0;
+    const aimMy = my < -0.28 || (!p.onGround && my > 0.38) ? my : 0;
+    if (aimMx !== 0 || aimMy !== 0) {
+      const effX = aimMx !== 0 ? aimMx : aimMy !== 0 ? 0 : p.facing;
+      const ang = Math.round(Math.atan2(aimMy, effX) / (Math.PI / 4)) * (Math.PI / 4);
+      p.aimX = Math.abs(Math.cos(ang)) < 0.05 ? 0 : Math.cos(ang);
+      p.aimY = Math.abs(Math.sin(ang)) < 0.05 ? 0 : Math.sin(ang);
+    } else {
+      p.aimX = p.facing;
+      p.aimY = 0;
+    }
+
+    p.ducking = p.onGround && (this.input2.duckHeld || my > 0.58) && Math.abs(mx) < 0.3;
+    p.squashX += (1 - p.squashX) * Math.min(1, dt * 16);
+    p.squashY += (1 - p.squashY) * Math.min(1, dt * 16);
+
+    if (p.onGround) {
+      p.coyoteTimer = 0.1;
+      p.airJumpsLeft = p.isChalice ? 1 : 0;
+    } else {
+      p.coyoteTimer = Math.max(0, p.coyoteTimer - dt);
+    }
+
+    if (edges.jump) {
+      p.jumpBuffer = 0.12;
+      if (!p.onGround) {
+        if (p.isChalice && p.coyoteTimer <= 0 && p.airJumpsLeft > 0) {
+          p.airJumpsLeft -= 1;
+          p.vy = -640;
+          p.jumpBuffer = 0;
+          p.squashX = 0.72;
+          p.squashY = 1.32;
+          arcadeAudio.jump();
+          this.spawnRing(p.x, p.y - 16, '#fbbf24');
+        } else if (!p.isChalice) {
+          this.tryParry2(true);
+        }
+      }
+    } else {
+      p.jumpBuffer = Math.max(0, p.jumpBuffer - dt);
+    }
+
+    if (!p.onGround && (p.equippedCharm === 'auto_parry' || (!p.isChalice && p.parryFlash > 0))) {
+      this.tryParry2(false);
+    }
+
+    if (edges.dash && p.dashCd <= 0 && p.dashTimer <= 0) {
+      p.dashTimer = DASH_DURATION;
+      p.dashCd = DASH_COOLDOWN;
+      p.vy = 0;
+      p.squashX = 1.38;
+      p.squashY = 0.72;
+      arcadeAudio.dash();
+      if (p.isChalice) {
+        p.parryFlash = 0.28;
+        this.tryParry2(true);
+      } else if (p.equippedCharm === 'smoke_dash') {
+        p.invulnTimer = Math.max(p.invulnTimer, DASH_DURATION + 0.08);
+        this.spawnSmokePuff(p.x, p.y - 34, 6);
+      } else {
+        this.spawnBurst(p.x, p.y - 30, 8, '#38bdf8');
+      }
+    }
+
+    if (p.dashTimer > 0) {
+      p.dashTimer -= dt;
+      p.vx = p.facing * DASH_SPEED;
+      p.vy = 0;
+      if (p.isChalice) this.tryParry2(true);
+      if (p.equippedCharm === 'smoke_dash') p.invulnTimer = Math.max(p.invulnTimer, 0.06);
+    } else {
+      p.vx = p.ducking ? 0 : mx * PLAYER_SPEED;
+      if (p.jumpBuffer > 0 && p.coyoteTimer > 0) {
+        if (p.ducking && p.y < GROUND_Y - 10) {
+          p.y += 14;
+          p.onGround = false;
+          p.coyoteTimer = 0;
+          p.jumpBuffer = 0;
+        } else {
+          p.vy = p.isChalice ? -780 : JUMP_VEL;
+          p.onGround = false;
+          p.coyoteTimer = 0;
+          p.jumpBuffer = 0;
+          p.squashX = 0.78;
+          p.squashY = 1.28;
+          arcadeAudio.jump();
+        }
+      }
+      if (!this.input2.jumpHeld && p.vy < -320) p.vy *= 0.85;
+      p.vy += GRAVITY * dt;
+    }
+
+    const prevY = p.y;
+    p.x = Math.max(46, Math.min(ARENA_W - 46, p.x + p.vx * dt));
+    p.y += p.vy * dt;
+
+    let landed = false;
+    if (p.vy >= 0 && !this.input2.duckHeld) {
+      for (const plat of this.platforms) {
+        if (p.x >= plat.x - 16 && p.x <= plat.x + plat.w + 16 && prevY <= plat.y + 18 && p.y >= plat.y - 4) {
+          p.y = plat.y;
+          p.vy = 0;
+          if (plat.prevX !== undefined) p.x = Math.max(46, Math.min(ARENA_W - 46, p.x + (plat.x - plat.prevX)));
+          landed = true;
+          break;
+        }
+      }
+    }
+    if (p.y >= GROUND_Y) {
+      if (this.opts.stageId === 'metal_dragon') {
+        p.y = GROUND_Y - 6;
+        p.vy = -960;
+        p.onGround = false;
+        p.airJumpsLeft = p.isChalice ? 1 : 0;
+        this.damagePlayer2();
+        this.spawnBurst(p.x, GROUND_Y, 12, '#f97316');
+      } else {
+        p.y = GROUND_Y;
+        p.vy = 0;
+        landed = true;
+      }
+    }
+    if (
+      this.opts.stageId === 'metal_dragon' &&
+      this.dragonTongueActive &&
+      this.bossPhase === 2 &&
+      p.x > 180 &&
+      p.x < 1140 &&
+      p.y > 480 &&
+      p.y - 54 < 528
+    ) {
+      this.damagePlayer2();
+      p.vy = -780;
+      p.y = 472;
+      p.onGround = false;
+    }
+    p.onGround = landed;
+    if (Math.abs(p.vx) > 20 && p.onGround) p.runCycle += dt * 15.5;
+
+    if (edges.ex && p.exCharge >= 100) this.fireExSpecial2();
+
+    const shouldShoot = this.input2.shootHeld || this.opts.autoFire;
+    if (p.activeWeapon === 'charge') {
+      if (shouldShoot) {
+        p.wasCharging = true;
+        p.chargeTime = Math.min(1.1, p.chargeTime + dt);
+        if (this.opts.autoFire && p.chargeTime >= 0.95 && p.fireCd <= 0) {
+          this.fireWeapon2(true);
+        }
+      } else if (p.wasCharging) {
+        this.fireWeapon2(p.chargeTime >= 0.55);
+      }
+    } else if (shouldShoot && p.fireCd <= 0) {
+      this.fireWeapon2(false);
+    }
+  }
+
+  private fireWeapon2(charged: boolean): void {
+    const p = this.p2;
+    const w = getWeapon(p.activeWeapon);
+    p.fireCd = w.fireRate;
+    p.muzzleFlash = 0.065;
+    p.shootRecoil = 1;
+    p.wasCharging = false;
+    const sx = p.x + p.aimX * 30;
+    const sy = p.y - (p.ducking ? 24 : 38) + p.aimY * 24;
+    const baseAng = Math.atan2(p.aimY, p.aimX);
+
+    if (p.activeWeapon === 'charge') {
+      p.chargeTime = 0;
+      const spd = charged ? 1050 : 760;
+      this.playerBullets.push({
+        x: sx,
+        y: sy,
+        vx: Math.cos(baseAng) * spd,
+        vy: Math.sin(baseAng) * spd,
+        radius: charged ? 24 : 10,
+        damage: charged ? w.damage : 16,
+        color: w.color,
+        accent: w.accent,
+        weapon: 'charge',
+        life: 1.6,
+        maxLife: 1.6,
+        pierce: charged,
+        owner: 2,
+      });
+    } else if (p.activeWeapon === 'spread') {
+      for (const off of [-0.42, -0.21, 0, 0.21, 0.42]) {
+        this.playerBullets.push({
+          x: sx,
+          y: sy,
+          vx: Math.cos(baseAng + off) * 860,
+          vy: Math.sin(baseAng + off) * 860,
+          radius: 7.5,
+          damage: w.damage,
+          color: w.color,
+          accent: w.accent,
+          weapon: 'spread',
+          life: 0.36,
+          maxLife: 0.36,
+          owner: 2,
+        });
+      }
+    } else if (p.activeWeapon === 'lobber') {
+      this.playerBullets.push({
+        x: sx,
+        y: sy,
+        vx: Math.cos(baseAng) * 560,
+        vy: Math.min(-240, Math.sin(baseAng) * 520 - 260),
+        radius: 13,
+        damage: w.damage,
+        color: w.color,
+        accent: w.accent,
+        weapon: 'lobber',
+        life: 2.3,
+        maxLife: 2.3,
+        bounces: 2,
+        owner: 2,
+      });
+    } else {
+      const spd = p.activeWeapon === 'chaser' ? 650 : p.activeWeapon === 'roundabout' ? 780 : 980;
+      this.playerBullets.push({
+        x: sx,
+        y: sy,
+        vx: Math.cos(baseAng) * spd,
+        vy: Math.sin(baseAng) * spd,
+        radius: p.activeWeapon === 'roundabout' ? 12 : 9,
+        damage: w.damage,
+        color: w.color,
+        accent: w.accent,
+        weapon: p.activeWeapon,
+        life: 2.0,
+        maxLife: 2.0,
+        returned: p.activeWeapon === 'roundabout' ? false : undefined,
+        owner: 2,
+      });
+    }
+  }
+
+  private fireExSpecial2(): void {
+    const p = this.p2;
+    const isSuper = p.exCharge >= 500;
+    const exBaseY = this.isPlane ? p.y : p.y - 36;
+    arcadeAudio.exSpecial();
+    if (isSuper) {
+      p.exCharge = 0;
+      p.invulnTimer = Math.max(p.invulnTimer, 0.9);
+      this.setBanner('СУПЕР МАГМЭНА!', 1.0);
+      for (let i = -2; i <= 2; i++) {
+        this.playerBullets.push({
+          x: p.x + 30,
+          y: exBaseY + i * 24,
+          vx: p.facing * 1250,
+          vy: i * 40,
+          radius: 26,
+          damage: 90,
+          color: i % 2 === 0 ? '#38bdf8' : '#2563eb',
+          accent: '#ffffff',
+          weapon: p.activeWeapon,
+          life: 1.1,
+          maxLife: 1.1,
+          isEx: true,
+          pierce: true,
+          owner: 2,
+        });
+      }
+    } else {
+      p.exCharge -= 100;
+      const w = getWeapon(p.activeWeapon);
+      this.playerBullets.push({
+        x: p.x + p.aimX * 36,
+        y: exBaseY + p.aimY * 24,
+        vx: p.aimX * (this.isPlane ? 980 : 820),
+        vy: p.aimY * 820,
+        radius: 28,
+        damage: 86,
+        color: '#38bdf8',
+        accent: w.accent,
+        weapon: p.activeWeapon,
+        life: 1.6,
+        maxLife: 1.6,
+        isEx: true,
+        pierce: true,
+        owner: 2,
+      });
+      this.spawnBurst(p.x, exBaseY, 12, '#38bdf8');
+    }
+    this.exUsed += 1;
+    p.vx = -p.aimX * 260;
+    p.squashX = 0.72;
+    p.squashY = 1.28;
+  }
+
   private damagePlayer(): void {
     const smokeDashImmune = this.dashTimer > 0 && this.opts.equippedCharm === 'smoke_dash';
-    if (smokeDashImmune || this.invulnTimer > 0 || this.bossDeadTimer > 0 || this.finished) return;
+    if (this.hp <= 0 || smokeDashImmune || this.invulnTimer > 0 || this.bossDeadTimer > 0 || this.finished) return;
     this.hp -= 1;
     this.damageTaken += 1;
     this.invulnTimer = 1.45;
@@ -1276,12 +1896,43 @@ export class BattleEngine {
 
     if (this.hp <= 0) {
       if (this.opts.stageId === 'tutorial') {
-        // In tutorial never game over — just restore HP so beginners feel safe!
         this.hp = this.maxHp;
         this.setBanner('ПОПРОБУЙ ЕЩЁ РАЗ!', 1.0);
+      } else if (this.coopActive) {
+        this.p1Ghost = { active: true, x: this.px, y: this.isPlane ? this.py : this.py - 38, gone: false };
+        this.checkCoopDefeat();
       } else {
         this.finishBattle(false);
       }
+    }
+  }
+
+  private damagePlayer2(): void {
+    const p = this.p2;
+    const smokeDashImmune = p.dashTimer > 0 && p.equippedCharm === 'smoke_dash';
+    if (!this.coopActive || p.hp <= 0 || smokeDashImmune || p.invulnTimer > 0 || this.bossDeadTimer > 0 || this.finished) return;
+    p.hp -= 1;
+    this.damageTaken += 1;
+    p.invulnTimer = 1.45;
+    p.hurtRecoil = 1;
+    this.hitstop = 0.08;
+    this.shakeMag = 10;
+    p.squashX = 1.4;
+    p.squashY = 0.65;
+    arcadeAudio.playerHurt();
+    this.spawnBurst(p.x, p.y - 34, 16, '#38bdf8');
+
+    if (p.hp <= 0) {
+      this.p2Ghost = { active: true, x: p.x, y: this.isPlane ? p.y : p.y - 38, gone: false };
+      this.checkCoopDefeat();
+    }
+  }
+
+  private checkCoopDefeat(): void {
+    const p1Alive = this.hp > 0;
+    const p2Alive = this.coopActive && this.p2.hp > 0;
+    if (!p1Alive && !p2Alive) {
+      this.finishBattle(false);
     }
   }
 
@@ -1435,6 +2086,7 @@ export class BattleEngine {
 
     if (this.veggieTransitionGrace > 0) this.veggieTransitionGrace -= dt;
     if (this.veggieSpitAnim > 0) this.veggieSpitAnim = Math.max(0, this.veggieSpitAnim - dt * 5);
+    if (this.bossShootAnim > 0) this.bossShootAnim = Math.max(0, this.bossShootAnim - dt * 3.8);
 
     // Metal Dragon Phase 2 background fly-across timer
     if (this.opts.stageId === 'metal_dragon') {
@@ -1623,10 +2275,18 @@ export class BattleEngine {
     const playerCy = this.isPlane ? this.py : this.py - (this.ducking ? 22 : 34);
     if (
       !skipContact &&
+      this.hp > 0 &&
       !smokeDashImmune &&
       Math.hypot(this.px - this.bx, playerCy - this.by) <= bossHitRadius + 16
     ) {
       this.damagePlayer();
+    }
+    if (!skipContact && this.coopActive && this.p2.hp > 0) {
+      const p2SmokeImmune = this.p2.dashTimer > 0 && this.p2.equippedCharm === 'smoke_dash';
+      const p2Cy = this.isPlane ? this.p2.y : this.p2.y - (this.p2.ducking ? 22 : 34);
+      if (!p2SmokeImmune && Math.hypot(this.p2.x - this.bx, p2Cy - this.by) <= bossHitRadius + 16) {
+        this.damagePlayer2();
+      }
     }
 
     this.bossAttackTimer -= dt;
@@ -1643,6 +2303,25 @@ export class BattleEngine {
     const p = this.bossPhase;
     const isExpert = this.opts.difficulty === 'expert';
     this.bossPatternIdx = (this.bossPatternIdx + 1) % 3;
+
+    // Trigger crisp recoil/squash-stretch shooting animation + comic muzzle burst!
+    const isCarrotLaserWait =
+      this.opts.stageId === 'veggie_gang' && p >= 3 && (this.carrotBeamsLeft > 0 || this.carrotMode === 'laser');
+    if (!isCarrotLaserWait) {
+      this.bossShootAnim = 1;
+      const isLeftDragon = this.opts.stageId === 'metal_dragon' && p === 2;
+      const isOnion = this.opts.stageId === 'veggie_gang' && p === 2;
+      this.bossShootFlashX = isOnion ? this.bx : isLeftDragon ? this.bx + 92 : this.bx - 88;
+      this.bossShootFlashY = isOnion
+        ? this.by - 18
+        : this.opts.stageId === 'veggie_gang' && p === 1
+          ? GROUND_Y - 40
+          : this.opts.stageId === 'metal_dragon' && p === 3
+            ? this.by - 96
+            : this.by;
+      this.spawnBurst(this.bossShootFlashX, this.bossShootFlashY, 7, this.bossDef.secondaryColor);
+      this.spawnRing(this.bossShootFlashX, this.bossShootFlashY, '#ffffff');
+    }
 
     if (this.opts.stageId === 'veggie_gang') {
       if (p === 1) {
@@ -2667,7 +3346,12 @@ export class BattleEngine {
         this.bossHp = Math.max(0, this.bossHp - b.damage);
         this.bossHitFlash = 0.08;
         if (!b.isEx) {
-          this.exCharge = Math.min(500, this.exCharge + (b.weapon === 'charge' ? 14 : 3.2));
+          const gain = b.weapon === 'charge' ? 14 : 3.2;
+          if (b.owner === 2) {
+            this.p2.exCharge = Math.min(500, this.p2.exCharge + gain);
+          } else {
+            this.exCharge = Math.min(500, this.exCharge + gain);
+          }
         }
         arcadeAudio.hitBoss();
         this.spawnBurst(b.x, b.y, b.isEx ? 14 : 4, b.color);
@@ -2701,6 +3385,9 @@ export class BattleEngine {
     const px = this.px;
     const py = this.isPlane ? this.py : this.py - (this.ducking ? 20 : 34);
     const pRad = this.isPlane ? 16 : 18; // Fair forgiving Cuphead hitbox
+    const p2Alive = this.coopActive && this.p2.hp > 0;
+    const p2x = this.p2.x;
+    const p2y = this.isPlane ? this.p2.y : this.p2.y - (this.p2.ducking ? 20 : 34);
 
     for (let i = this.enemyBullets.length - 1; i >= 0; i--) {
       const b = this.enemyBullets[i];
@@ -2732,8 +3419,14 @@ export class BattleEngine {
         const cy = oy + uy * proj;
         void ex;
         void ey;
-        if (Math.hypot(px - cx, py - cy) <= 18 + pRad) {
+        if (this.hp > 0 && Math.hypot(px - cx, py - cy) <= 18 + pRad) {
           this.damagePlayer();
+        }
+        if (p2Alive) {
+          const proj2 = Math.max(0, Math.min(1500, (p2x - ox) * ux + (p2y - oy) * uy));
+          if (Math.hypot(p2x - (ox + ux * proj2), p2y - (oy + uy * proj2)) <= 18 + pRad) {
+            this.damagePlayer2();
+          }
         }
       } else if (b.kind === 'dragon_tail_warn') {
         b.warnTimer = (b.warnTimer ?? 0) - dt;
@@ -2745,8 +3438,11 @@ export class BattleEngine {
         }
       } else if (b.kind === 'dragon_tail_slam') {
         const w = b.w ?? 72;
-        if (px + pRad > b.x && px - pRad < b.x + w && py + pRad > 0 && py - pRad < GROUND_Y) {
+        if (this.hp > 0 && px + pRad > b.x && px - pRad < b.x + w && py + pRad > 0 && py - pRad < GROUND_Y) {
           this.damagePlayer();
+        }
+        if (p2Alive && p2x + pRad > b.x && p2x - pRad < b.x + w && p2y + pRad > 0 && p2y - pRad < GROUND_Y) {
+          this.damagePlayer2();
         }
       } else if (b.kind === 'laser_warn') {
         b.warnTimer = (b.warnTimer ?? 0) - dt;
@@ -2760,8 +3456,11 @@ export class BattleEngine {
         const h = b.h ?? 36;
         const rx = b.x;
         const ry = b.w && b.h && b.w > b.h ? b.y - h / 2 : b.y;
-        if (px + pRad > rx && px - pRad < rx + w && py + pRad > ry && py - pRad < ry + h) {
+        if (this.hp > 0 && px + pRad > rx && px - pRad < rx + w && py + pRad > ry && py - pRad < ry + h) {
           this.damagePlayer();
+        }
+        if (p2Alive && p2x + pRad > rx && p2x - pRad < rx + w && p2y + pRad > ry && p2y - pRad < ry + h) {
+          this.damagePlayer2();
         }
       } else {
         if (b.kind === 'dragon_fireball') {
@@ -2772,11 +3471,18 @@ export class BattleEngine {
             Math.cos(age * (b.waveFreq ?? 4) + (b.wavePhase ?? 0)) * (b.waveAmp ?? 105) * (b.waveFreq ?? 4),
             b.vx
           );
-          if (Math.hypot(b.x - px, b.y - py) <= b.radius + pRad - 4) {
+          if (this.hp > 0 && Math.hypot(b.x - px, b.y - py) <= b.radius + pRad - 4) {
             if (b.parryable && (this.isPlane || !this.onGround) && this.opts.equippedCharm === 'auto_parry') {
               this.tryParry(false);
             } else {
               this.damagePlayer();
+              b.life = 0;
+            }
+          } else if (p2Alive && Math.hypot(b.x - p2x, b.y - p2y) <= b.radius + pRad - 4) {
+            if (b.parryable && (this.isPlane || !this.p2.onGround) && this.p2.equippedCharm === 'auto_parry') {
+              this.tryParry2(false);
+            } else {
+              this.damagePlayer2();
               b.life = 0;
             }
           }
@@ -2847,15 +3553,19 @@ export class BattleEngine {
           b.bounces -= 1;
         }
 
-        if (Math.hypot(b.x - px, b.y - py) <= b.radius + pRad - 4) {
-          // Allow forgiving auto-parry if jumping/flying into pink orb with charm
+        if (this.hp > 0 && Math.hypot(b.x - px, b.y - py) <= b.radius + pRad - 4) {
           if (b.parryable && (this.isPlane || !this.onGround) && this.opts.equippedCharm === 'auto_parry') {
             this.tryParry(false);
           } else {
             this.damagePlayer();
-            if (b.kind !== 'fist' && b.kind !== 'wave') {
-              b.life = 0;
-            }
+            if (b.kind !== 'fist' && b.kind !== 'wave') b.life = 0;
+          }
+        } else if (p2Alive && Math.hypot(b.x - p2x, b.y - p2y) <= b.radius + pRad - 4) {
+          if (b.parryable && (this.isPlane || !this.p2.onGround) && this.p2.equippedCharm === 'auto_parry') {
+            this.tryParry2(false);
+          } else {
+            this.damagePlayer2();
+            if (b.kind !== 'fist' && b.kind !== 'wave') b.life = 0;
           }
         }
       }
@@ -3023,6 +3733,16 @@ export class BattleEngine {
         this.opts.stageId === 'tutorial' ? `${Math.min(this.tutorialStep + 1, 5)}/5` : undefined,
       chargeRatio: this.activeWeapon === 'charge' ? Math.min(1, this.chargeTime / 0.6) : 0,
       statusBanner: this.statusBanner,
+      coopActive: this.coopActive,
+      p1Dead: this.hp <= 0,
+      p1Ghost: this.p1Ghost.active && !this.p1Ghost.gone,
+      p2Hp: this.coopActive ? this.p2.hp : undefined,
+      p2MaxHp: this.coopActive ? this.p2.maxHp : undefined,
+      p2ExCharge: this.coopActive ? this.p2.exCharge : undefined,
+      p2ActiveWeapon: this.coopActive ? this.p2.activeWeapon : undefined,
+      p2SecondaryWeapon: this.coopActive ? this.p2.secondaryWeapon : undefined,
+      p2Dead: this.coopActive ? this.p2.hp <= 0 : undefined,
+      p2Ghost: this.coopActive ? this.p2Ghost.active && !this.p2Ghost.gone : undefined,
     });
   }
 
@@ -3084,7 +3804,48 @@ export class BattleEngine {
     if (!this.isPlane) this.drawPlatforms(ctx);
     this.drawBoss(ctx);
     this.drawPlayerAfterimages(ctx);
-    this.drawPlayer(ctx);
+    if (this.hp > 0) this.drawPlayer(ctx);
+    if (this.coopActive && this.p2.hp > 0) {
+      if (this.isPlane) {
+        const invFlash = this.p2.invulnTimer > 0 && Math.floor(this.p2.invulnTimer * 16) % 2 === 0;
+        if (!invFlash) {
+          drawMugmanPlane(ctx, this.p2.x, this.p2.y, this.p2.planeTilt, this.elapsed, this.p2.muzzleFlash);
+        }
+      } else {
+        drawMugmanCharacter({
+          ctx,
+          x: this.p2.x,
+          y: this.p2.y,
+          facing: this.p2.facing,
+          squashX: this.p2.squashX,
+          squashY: this.p2.squashY,
+          ducking: this.p2.ducking,
+          onGround: this.p2.onGround,
+          pvx: this.p2.vx,
+          pvy: this.p2.vy,
+          isDashing: this.p2.dashTimer > 0,
+          isSmokeDash: this.p2.dashTimer > 0 && this.p2.equippedCharm === 'smoke_dash',
+          hurtRecoil: this.p2.hurtRecoil,
+          shootRecoil: this.p2.shootRecoil,
+          muzzleFlash: this.p2.muzzleFlash,
+          parryFlash: this.p2.parryFlash,
+          exCharge: this.p2.exCharge,
+          runCycle: this.p2.runCycle,
+          elapsed: this.elapsed,
+          blinking: !this.p2.hurtRecoil && this.p2.blinkTimer < 0 && this.p2.parryFlash <= 0,
+          weaponColor: getWeapon(this.p2.activeWeapon).color,
+          isMugman: true,
+          isChalice: this.p2.isChalice,
+          invulnFlash: this.p2.invulnTimer > 0 && Math.floor(this.p2.invulnTimer * 16) % 2 === 0,
+        });
+      }
+    }
+    if (this.p1Ghost.active && !this.p1Ghost.gone) {
+      drawPlayerGhost(ctx, this.p1Ghost.x, this.p1Ghost.y, this.elapsed, false);
+    }
+    if (this.p2Ghost.active && !this.p2Ghost.gone) {
+      drawPlayerGhost(ctx, this.p2Ghost.x, this.p2Ghost.y, this.elapsed, true);
+    }
     this.drawPlayerBullets(ctx);
     this.drawEnemyBullets(ctx);
     this.drawParticles(ctx);
@@ -4393,6 +5154,21 @@ export class BattleEngine {
       const tp = this.phaseTransTimer / Math.max(0.01, this.phaseTransMax);
       const bounce = Math.sin(tp * Math.PI * 5) * tp * 0.24;
       ctx.scale(1 + bounce, 1 - bounce * 0.8);
+    }
+    // Punchy lunge/recoil & squash-stretch whenever the boss fires an attack!
+    if (!isKo && this.bossShootAnim > 0) {
+      const sa = this.bossShootAnim;
+      const recoil = Math.sin(sa * Math.PI);
+      const isOnion = this.opts.stageId === 'veggie_gang' && this.bossPhase === 2;
+      if (isOnion) {
+        ctx.scale(1 + recoil * 0.08, 1 - recoil * 0.07);
+      } else {
+        const isLeftBoss = this.opts.stageId === 'metal_dragon' && this.bossPhase === 2;
+        const dir = isLeftBoss ? 1 : -1;
+        const lungeX = sa > 0.55 ? dir * ((sa - 0.55) / 0.45) * 18 : -dir * (sa / 0.55) * 14;
+        ctx.translate(lungeX, -recoil * 6);
+        ctx.scale(1 + recoil * 0.14, 1 - recoil * 0.11);
+      }
     }
     if (isKo) {
       // Slumped exhausted wobble & heavy panting

@@ -461,7 +461,8 @@ export class RunGunEngine {
       arcadeAudio.click();
     }
 
-    if (Math.abs(inp.moveX) > 0.15) {
+    const faceThreshold = this.grounded ? 0.24 : 0.30;
+    if (Math.abs(inp.moveX) > faceThreshold) {
       this.facing = inp.moveX > 0 ? 1 : -1;
     }
 
@@ -469,7 +470,7 @@ export class RunGunEngine {
     if (inp.dashPressed && this.dashCd <= 0 && this.dashTimer <= 0) {
       this.dashTimer = 0.2;
       this.dashCd = 0.55;
-      this.dashDir = Math.abs(inp.moveX) > 0.15 ? (inp.moveX > 0 ? 1 : -1) : this.facing;
+      this.dashDir = Math.abs(inp.moveX) > faceThreshold ? (inp.moveX > 0 ? 1 : -1) : this.facing;
       this.pvy = 0;
       arcadeAudio.dash();
       this.spawnBurst(this.px, this.py, this.isChalice ? '#f472b6' : '#e2e8f0', 8, 170);

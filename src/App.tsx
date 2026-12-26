@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { BattleView } from './components/BattleView';
+import { MugmanJoinCard } from './components/CharacterArt';
 import { AchievementsModal, SettingsModal } from './components/Modals';
 import { OverworldView } from './components/OverworldView';
 import { ShopView } from './components/ShopView';
@@ -22,6 +23,7 @@ import {
   CharmId,
   Difficulty,
   GameSettings,
+  PlayerInventory,
   SaveData,
   SaveSlotId,
   Screen,
@@ -53,6 +55,8 @@ export default function App() {
   const [isTouch, setIsTouch] = useState(() => detectTouchDevice());
   const [gamepadConnected, setGamepadConnected] = useState(() => gamepadReader.isAnyConnected());
   const [keyboardActive, setKeyboardActive] = useState(false);
+  const [coopActive, setCoopActive] = useState(false);
+  const [showMugmanCard, setShowMugmanCard] = useState(false);
 
   useEffect(() => {
     const check = () => setIsTouch(detectTouchDevice());
@@ -129,6 +133,61 @@ export default function App() {
       window.clearInterval(gpAudioCheck);
     };
   }, []);
+
+  // Two-Player Mode: pressing Keyboard AND Gamepad simultaneously spawns Mugman (P2)
+  useEffect(() => {
+    if (coopActive) return;
+    let lastKbTs = 0;
+    let lastGpTs = 0;
+    let hideTimer: number | null = null;
+    let triggered = false;
+    const WINDOW_MS = 650;
+
+    const triggerJoin = () => {
+      if (triggered) return;
+      triggered = true;
+      setCoopActive(true);
+      setShowMugmanCard(true);
+      hideTimer = window.setTimeout(() => {
+        setShowMugmanCard(false);
+      }, 2000);
+    };
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+      lastKbTs = performance.now();
+      if (lastGpTs > 0 && lastKbTs - lastGpTs <= WINDOW_MS) {
+        triggerJoin();
+      }
+    };
+
+    let raf = 0;
+    const poll = () => {
+      if (triggered) return;
+      if (gamepadReader.isAnyConnected()) {
+        const gp = gamepadReader.poll();
+        if (gp.anyButtonPressed || Math.abs(gp.moveX) > 0.45 || Math.abs(gp.moveY) > 0.45) {
+          lastGpTs = performance.now();
+          if (lastKbTs > 0 && lastGpTs - lastKbTs <= WINDOW_MS) {
+            triggerJoin();
+            return;
+          }
+        }
+      }
+      raf = requestAnimationFrame(poll);
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    raf = requestAnimationFrame(poll);
+
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      cancelAnimationFrame(raf);
+      if (hideTimer !== null) window.clearTimeout(hideTimer);
+    };
+  }, [coopActive]);
 
   const showToast = useCallback((title: string, subtitle: string) => {
     setToast({ key: Date.now(), title, subtitle });
@@ -223,6 +282,95 @@ export default function App() {
       ...prev,
       equippedCharm: prev.equippedCharm === id ? null : id,
     }));
+  };
+
+  const ensureP2 = (prev: SaveData): PlayerInventory =>
+    prev.p2 ?? {
+      ownedWeapons: ['peashooter'],
+      equippedPrimary: 'peashooter',
+      equippedSecondary: null,
+      ownedCharms: [],
+      equippedCharm: null,
+    };
+
+  const handleBuyWeaponP2 = (id: WeaponId) => {
+    const w = getWeapon(id);
+    const p2Owned = save.p2?.ownedWeapons ?? ['peashooter'];
+    if (p2Owned.includes(id) || save.coins < w.price) return;
+    arcadeAudio.buy();
+    commitSaveWithAchievements((prev) => {
+      const p2 = ensureP2(prev);
+      if (p2.ownedWeapons.includes(id) || prev.coins < w.price) return prev;
+      return {
+        ...prev,
+        coins: prev.coins - w.price,
+        p2: {
+          ...p2,
+          ownedWeapons: [...p2.ownedWeapons, id],
+          equippedSecondary: p2.equippedSecondary ?? id,
+        },
+        stats: { ...prev.stats, coinsSpent: prev.stats.coinsSpent + w.price },
+      };
+    });
+  };
+
+  const handleEquipWeaponP2 = (id: WeaponId, slot: 'primary' | 'secondary') => {
+    arcadeAudio.click();
+    setSave((prev) => {
+      const p2 = ensureP2(prev);
+      if (slot === 'primary') {
+        return {
+          ...prev,
+          p2: {
+            ...p2,
+            equippedPrimary: id,
+            equippedSecondary: p2.equippedSecondary === id ? p2.equippedPrimary : p2.equippedSecondary,
+          },
+        };
+      }
+      return {
+        ...prev,
+        p2: {
+          ...p2,
+          equippedSecondary: p2.equippedPrimary === id ? p2.equippedSecondary : id,
+        },
+      };
+    });
+  };
+
+  const handleBuyCharmP2 = (id: CharmId) => {
+    const c = getCharm(id);
+    const p2Owned = save.p2?.ownedCharms ?? [];
+    if (!c || p2Owned.includes(id) || save.coins < c.price) return;
+    arcadeAudio.buy();
+    commitSaveWithAchievements((prev) => {
+      const p2 = ensureP2(prev);
+      if (p2.ownedCharms.includes(id) || prev.coins < c.price) return prev;
+      return {
+        ...prev,
+        coins: prev.coins - c.price,
+        p2: {
+          ...p2,
+          ownedCharms: [...p2.ownedCharms, id],
+          equippedCharm: p2.equippedCharm ?? id,
+        },
+        stats: { ...prev.stats, coinsSpent: prev.stats.coinsSpent + c.price },
+      };
+    });
+  };
+
+  const handleToggleCharmP2 = (id: CharmId) => {
+    arcadeAudio.click();
+    setSave((prev) => {
+      const p2 = ensureP2(prev);
+      return {
+        ...prev,
+        p2: {
+          ...p2,
+          equippedCharm: p2.equippedCharm === id ? null : id,
+        },
+      };
+    });
   };
 
   const handleBattleFinish = useCallback(
@@ -376,6 +524,7 @@ export default function App() {
         <OverworldView
           save={save}
           showTouch={showTouch}
+          coopActive={coopActive}
           onSaveMapPos={handleSaveMapPos}
           onOpenShop={() => {
             arcadeAudio.click();
@@ -383,6 +532,8 @@ export default function App() {
           }}
           onEquipWeapon={handleEquipWeapon}
           onToggleCharm={handleToggleCharm}
+          onEquipWeaponP2={handleEquipWeaponP2}
+          onToggleCharmP2={handleToggleCharmP2}
           onStartTutorial={startTutorial}
           onStartRunGun={startRunGun}
           onStartBoss={startBoss}
@@ -405,12 +556,15 @@ export default function App() {
       {screen === 'shop' && (
         <ShopView
           save={save}
+          coopActive={coopActive}
           onBack={() => {
             arcadeAudio.click();
             setScreen('overworld');
           }}
           onBuyWeapon={handleBuyWeapon}
           onBuyCharm={handleBuyCharm}
+          onBuyWeaponP2={handleBuyWeaponP2}
+          onBuyCharmP2={handleBuyCharmP2}
         />
       )}
 
@@ -422,6 +576,7 @@ export default function App() {
           save={save}
           showTouch={showTouch}
           gamepadConnected={gamepadConnected}
+          coopActive={coopActive}
           onFinish={handleBattleFinish}
           onRetry={() => {
             arcadeAudio.click();
@@ -441,6 +596,12 @@ export default function App() {
       {settingsOpen && (
         <SettingsModal
           save={save}
+          coopActive={coopActive}
+          onDisconnectP2={() => {
+            arcadeAudio.click();
+            setCoopActive(false);
+            setShowMugmanCard(false);
+          }}
           onChangeSettings={handleUpdateSettings}
           onImportSave={(data) => {
             setSave(data);
@@ -448,6 +609,8 @@ export default function App() {
           }}
           onResetSave={() => {
             setSave(createDefaultSave());
+            setCoopActive(false);
+            setShowMugmanCard(false);
             setScreen('title');
           }}
           onClose={() => setSettingsOpen(false)}
@@ -457,6 +620,8 @@ export default function App() {
       {achievementsOpen && (
         <AchievementsModal save={save} onClose={() => setAchievementsOpen(false)} />
       )}
+
+      {showMugmanCard && <MugmanJoinCard />}
 
       {toast && (
         <ToastBanner key={toast.key} title={toast.title} subtitle={toast.subtitle} />

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Award,
   Check,
@@ -11,16 +11,21 @@ import {
   Volume2,
   X,
 } from 'lucide-react';
+import { arcadeAudio } from '../game/audio';
 import { ACHIEVEMENTS, CHARMS, WEAPONS } from '../game/catalog';
+import { gamepadReader } from '../game/gamepad';
 import {
   exportSaveCode,
   getAchievementProgress,
   importSaveCode,
 } from '../game/storage';
-import { CharmId, GameSettings, GraphicsQuality, SaveData, TouchMode, WeaponId } from '../game/types';
+import { CharmId, GameSettings, GraphicsQuality, PlayerInventory, SaveData, TouchMode, WeaponId } from '../game/types';
+import { CupheadAvatar, MugmanAvatar } from './CharacterArt';
 
 interface SettingsModalProps {
   save: SaveData;
+  coopActive?: boolean;
+  onDisconnectP2?: () => void;
   onChangeSettings: (next: GameSettings) => void;
   onImportSave: (data: SaveData) => void;
   onResetSave: () => void;
@@ -29,6 +34,8 @@ interface SettingsModalProps {
 
 export const SettingsModal: React.FC<SettingsModalProps> = ({
   save,
+  coopActive = false,
+  onDisconnectP2,
   onChangeSettings,
   onImportSave,
   onResetSave,
@@ -209,6 +216,22 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             </button>
           </div>
 
+          {coopActive && onDisconnectP2 && (
+            <div className="flex items-center justify-between border-t border-slate-200 pt-4">
+              <div>
+                <div className="font-bold text-[#0e1117]">Режим на двоих</div>
+                <div className="text-xs text-slate-500">Магмэн сейчас в игре (геймпад)</div>
+              </div>
+              <button
+                type="button"
+                onClick={onDisconnectP2}
+                className="ink-btn min-h-[40px] rounded-xl bg-sky-500 px-3.5 text-xs font-extrabold text-white"
+              >
+                Отключить И2
+              </button>
+            </div>
+          )}
+
           {/* Local Save Transfer (Export / Import) */}
           <div className="space-y-2.5 border-t border-slate-200 pt-4">
             <div className="font-bold text-[#0e1117]">Перенос сохранения</div>
@@ -377,35 +400,352 @@ export const AchievementsModal: React.FC<AchievementsModalProps> = ({ save, onCl
 
 interface EquipModalProps {
   save: SaveData;
+  coopActive?: boolean;
   onEquipWeapon: (id: WeaponId, slot: 'primary' | 'secondary') => void;
   onToggleCharm: (id: CharmId) => void;
+  onEquipWeaponP2?: (id: WeaponId, slot: 'primary' | 'secondary') => void;
+  onToggleCharmP2?: (id: CharmId) => void;
   onClose: () => void;
 }
 
-export const EquipModal: React.FC<EquipModalProps> = ({
-  save,
+interface PlayerCardProps {
+  who: 1 | 2;
+  inv: PlayerInventory;
+  tab: 'weapons' | 'charms';
+  onTabChange: (t: 'weapons' | 'charms') => void;
+  onEquipWeapon: (id: WeaponId, slot: 'primary' | 'secondary') => void;
+  onToggleCharm: (id: CharmId) => void;
+  gpFocused: boolean;
+  focusIdx: number;
+  slotFocus: 'primary' | 'secondary';
+}
+
+const PlayerInventoryCard: React.FC<PlayerCardProps> = ({
+  who,
+  inv,
+  tab,
+  onTabChange,
   onEquipWeapon,
   onToggleCharm,
-  onClose,
+  gpFocused,
+  focusIdx,
+  slotFocus,
 }) => {
-  const [tab, setTab] = useState<'weapons' | 'charms'>('weapons');
+  const isP2 = who === 2;
+  const ownedWeaponsList = WEAPONS.filter((w) => inv.ownedWeapons.includes(w.id));
+  const ownedCharmsList = CHARMS.filter((c) => inv.ownedCharms.includes(c.id));
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-[#0e1525]/65 p-4 backdrop-blur-sm"
+      className={`flex flex-col overflow-hidden rounded-2xl border-[3px] border-[#0e1117] shadow-[0_5px_0_#0e1117] ${
+        isP2 ? 'bg-sky-50' : 'bg-rose-50'
+      }`}
+    >
+      {/* Character Header Badge */}
+      <div
+        className={`flex items-center gap-2.5 border-b-[3px] border-[#0e1117] px-3 py-2 text-white ${
+          isP2
+            ? 'bg-gradient-to-r from-blue-600 to-sky-500'
+            : 'bg-gradient-to-r from-red-600 to-rose-500'
+        }`}
+      >
+        <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl border-[2.5px] border-[#0e1117] bg-white p-0.5 shadow-[0_2px_0_#0e1117]">
+          {isP2 ? (
+            <MugmanAvatar className="h-full w-full" />
+          ) : (
+            <CupheadAvatar className="h-full w-full" />
+          )}
+        </div>
+        <div className="min-w-0 flex-1">
+          <div className="font-display text-sm sm:text-base font-black leading-tight truncate">
+            {isP2 ? 'Магмэн' : 'Капхед'}
+          </div>
+          <div className="text-[11px] font-bold text-white/90">
+            {isP2 ? 'Игрок 2 · Геймпад' : 'Игрок 1 · Клавиатура'}
+          </div>
+        </div>
+      </div>
+
+      {/* Independent Tabs */}
+      <div className="flex gap-1.5 px-2.5 pt-2.5">
+        <button
+          type="button"
+          onClick={() => onTabChange('weapons')}
+          className={`min-h-[36px] flex-1 rounded-xl border-2 border-[#0e1117] text-[11px] font-extrabold transition-colors ${
+            tab === 'weapons'
+              ? isP2
+                ? 'bg-blue-700 text-white'
+                : 'bg-red-700 text-white'
+              : 'bg-white text-[#0e1117]'
+          }`}
+        >
+          Оружие ({inv.ownedWeapons.length}/{WEAPONS.length})
+        </button>
+        <button
+          type="button"
+          onClick={() => onTabChange('charms')}
+          className={`min-h-[36px] flex-1 rounded-xl border-2 border-[#0e1117] text-[11px] font-extrabold transition-colors ${
+            tab === 'charms'
+              ? isP2
+                ? 'bg-blue-700 text-white'
+                : 'bg-red-700 text-white'
+              : 'bg-white text-[#0e1117]'
+          }`}
+        >
+          Перки ({inv.ownedCharms.length}/{CHARMS.length})
+        </button>
+      </div>
+
+      {/* Items List */}
+      <div className="flex-1 space-y-2 overflow-y-auto p-2.5 max-h-[46dvh] sm:max-h-[54dvh]">
+        {tab === 'weapons' ? (
+          ownedWeaponsList.map((w, idx) => {
+            const isPrimary = inv.equippedPrimary === w.id;
+            const isSecondary = inv.equippedSecondary === w.id;
+            const isRowFocused = gpFocused && focusIdx === idx;
+            return (
+              <div
+                key={w.id}
+                className={`ink-panel-sm flex flex-col gap-2 rounded-xl bg-white p-2.5 transition-shadow ${
+                  isRowFocused ? 'ring-4 ring-amber-400' : ''
+                }`}
+              >
+                <div className="flex items-center gap-2 min-w-0">
+                  <div
+                    className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border-2 border-[#0e1117]"
+                    style={{ backgroundColor: w.color }}
+                  >
+                    <Sparkles className="h-4 w-4 text-white" />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="text-xs sm:text-sm font-extrabold text-[#0e1117] truncate">
+                      {w.name}
+                    </div>
+                    <div className="text-[10px] text-slate-500">
+                      {w.shortTag} · Урон <span className="font-mono-num">{w.damage}</span>
+                    </div>
+                  </div>
+                </div>
+                <div className="grid grid-cols-2 gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => onEquipWeapon(w.id, 'primary')}
+                    className={`ink-btn flex min-h-[34px] items-center justify-center gap-1 rounded-lg px-2 text-[11px] font-extrabold whitespace-nowrap ${
+                      isPrimary ? 'bg-emerald-500 text-white' : 'bg-slate-100 text-[#0e1117]'
+                    } ${isRowFocused && slotFocus === 'primary' ? 'ring-4 ring-amber-400' : ''}`}
+                  >
+                    {isPrimary && <Check className="h-3 w-3" />}
+                    <span>Слот 1</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onEquipWeapon(w.id, 'secondary')}
+                    className={`ink-btn flex min-h-[34px] items-center justify-center gap-1 rounded-lg px-2 text-[11px] font-extrabold whitespace-nowrap ${
+                      isSecondary ? 'bg-sky-500 text-white' : 'bg-slate-100 text-[#0e1117]'
+                    } ${isRowFocused && slotFocus === 'secondary' ? 'ring-4 ring-amber-400' : ''}`}
+                  >
+                    {isSecondary && <Check className="h-3 w-3" />}
+                    <span>Слот 2</span>
+                  </button>
+                </div>
+              </div>
+            );
+          })
+        ) : ownedCharmsList.length === 0 ? (
+          <div className="rounded-xl border-2 border-dashed border-slate-300 bg-white/75 p-5 text-center text-xs font-bold text-slate-500">
+            Способностей пока нет. Загляни в Лавку Кролика!
+          </div>
+        ) : (
+          ownedCharmsList.map((c, idx) => {
+            const equipped = inv.equippedCharm === c.id;
+            const isRowFocused = gpFocused && focusIdx === idx;
+            return (
+              <div
+                key={c.id}
+                className={`ink-panel-sm flex items-center justify-between gap-2 rounded-xl bg-white p-2.5 transition-shadow ${
+                  isRowFocused ? 'ring-4 ring-amber-400' : ''
+                }`}
+              >
+                <div className="flex items-center gap-2 min-w-0">
+                  <div
+                    className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border-2 border-[#0e1117]"
+                    style={{ backgroundColor: c.color }}
+                  >
+                    {c.id === 'astral_cookie' ? (
+                      <Sparkles className="h-4 w-4 text-white" />
+                    ) : (
+                      <Shield className="h-4 w-4 text-white" />
+                    )}
+                  </div>
+                  <div className="min-w-0">
+                    <div className="text-xs sm:text-sm font-extrabold text-[#0e1117] truncate">
+                      {c.name}
+                    </div>
+                    <div className="text-[10px] text-slate-500 leading-tight">
+                      {c.id === 'astral_cookie'
+                        ? '4 HP · 2× прыжок · Пари на рывок'
+                        : c.shortTag}
+                    </div>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => onToggleCharm(c.id)}
+                  className={`ink-btn flex min-h-[34px] items-center gap-1 rounded-lg px-2.5 text-[11px] font-extrabold whitespace-nowrap ${
+                    equipped ? 'bg-emerald-500 text-white' : 'bg-slate-100 text-[#0e1117]'
+                  } ${isRowFocused ? 'ring-4 ring-amber-400' : ''}`}
+                >
+                  {equipped && <Check className="h-3 w-3" />}
+                  <span>{equipped ? 'Надето' : 'Надеть'}</span>
+                </button>
+              </div>
+            );
+          })
+        )}
+      </div>
+    </div>
+  );
+};
+
+export const EquipModal: React.FC<EquipModalProps> = ({
+  save,
+  coopActive = false,
+  onEquipWeapon,
+  onToggleCharm,
+  onEquipWeaponP2,
+  onToggleCharmP2,
+  onClose,
+}) => {
+  const [tab1, setTab1] = useState<'weapons' | 'charms'>('weapons');
+  const [tab2, setTab2] = useState<'weapons' | 'charms'>('weapons');
+  const [focusIdx, setFocusIdx] = useState(0);
+  const [slotFocus, setSlotFocus] = useState<'primary' | 'secondary'>('primary');
+  const [gpActive, setGpActive] = useState(false);
+
+  const p1Inv: PlayerInventory = {
+    ownedWeapons: save.ownedWeapons,
+    equippedPrimary: save.equippedPrimary,
+    equippedSecondary: save.equippedSecondary,
+    ownedCharms: save.ownedCharms,
+    equippedCharm: save.equippedCharm,
+  };
+  const p2Inv: PlayerInventory = save.p2 ?? {
+    ownedWeapons: ['peashooter'],
+    equippedPrimary: 'peashooter',
+    equippedSecondary: null,
+    ownedCharms: [],
+    equippedCharm: null,
+  };
+
+  // In single player, gamepad navigates P1's card. In co-op, gamepad navigates Mugman (P2)'s card!
+  const gpTab = coopActive ? tab2 : tab1;
+  const gpInv = coopActive ? p2Inv : p1Inv;
+  const gpOwnedWeapons = WEAPONS.filter((w) => gpInv.ownedWeapons.includes(w.id));
+  const gpOwnedCharms = CHARMS.filter((c) => gpInv.ownedCharms.includes(c.id));
+
+  const stateRef = useRef({
+    coopActive,
+    gpTab,
+    focusIdx,
+    slotFocus,
+    gpOwnedWeapons,
+    gpOwnedCharms,
+    onEquipWeapon,
+    onToggleCharm,
+    onEquipWeaponP2,
+    onToggleCharmP2,
+  });
+  stateRef.current = {
+    coopActive,
+    gpTab,
+    focusIdx,
+    slotFocus,
+    gpOwnedWeapons,
+    gpOwnedCharms,
+    onEquipWeapon,
+    onToggleCharm,
+    onEquipWeaponP2,
+    onToggleCharmP2,
+  };
+
+  useEffect(() => {
+    setFocusIdx(0);
+  }, [gpTab]);
+
+  useEffect(() => {
+    let raf = 0;
+    const loop = () => {
+      const gp = gamepadReader.poll();
+      if (gp.connected) {
+        const s = stateRef.current;
+        const len = s.gpTab === 'weapons' ? s.gpOwnedWeapons.length : s.gpOwnedCharms.length;
+        const toggleTab = () => {
+          if (s.coopActive) setTab2((prev) => (prev === 'weapons' ? 'charms' : 'weapons'));
+          else setTab1((prev) => (prev === 'weapons' ? 'charms' : 'weapons'));
+        };
+        if (gp.swapPressed) {
+          setGpActive(true);
+          arcadeAudio.click();
+          toggleTab();
+        } else if (gp.upPressed && len > 0) {
+          setGpActive(true);
+          arcadeAudio.click();
+          setFocusIdx((prev) => (prev - 1 + len) % len);
+        } else if (gp.downPressed && len > 0) {
+          setGpActive(true);
+          arcadeAudio.click();
+          setFocusIdx((prev) => (prev + 1) % len);
+        } else if (gp.leftPressed || gp.rightPressed) {
+          setGpActive(true);
+          arcadeAudio.click();
+          if (s.gpTab === 'weapons') {
+            setSlotFocus((prev) => (prev === 'primary' ? 'secondary' : 'primary'));
+          } else {
+            if (s.coopActive) setTab2('weapons');
+            else setTab1('weapons');
+          }
+        } else if (gp.confirmPressed && len > 0) {
+          setGpActive(true);
+          const idx = Math.min(s.focusIdx, len - 1);
+          if (s.gpTab === 'weapons') {
+            const w = s.gpOwnedWeapons[idx];
+            if (w) {
+              if (s.coopActive && s.onEquipWeaponP2) s.onEquipWeaponP2(w.id, s.slotFocus);
+              else s.onEquipWeapon(w.id, s.slotFocus);
+            }
+          } else {
+            const c = s.gpOwnedCharms[idx];
+            if (c) {
+              if (s.coopActive && s.onToggleCharmP2) s.onToggleCharmP2(c.id);
+              else s.onToggleCharm(c.id);
+            }
+          }
+        }
+      }
+      raf = requestAnimationFrame(loop);
+    };
+    raf = requestAnimationFrame(loop);
+    return () => cancelAnimationFrame(raf);
+  }, []);
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-[#0e1525]/65 p-3 sm:p-4 backdrop-blur-sm"
       onClick={onClose}
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="ink-panel animate-pop-in flex max-h-[88dvh] w-full max-w-lg flex-col overflow-hidden rounded-3xl bg-[#fffbeb]"
+        className="ink-panel animate-pop-in flex max-h-[90dvh] w-full max-w-3xl flex-col overflow-hidden rounded-3xl bg-[#fffbeb]"
       >
-        <div className="flex items-center justify-between border-b-[3px] border-[#0e1117] bg-white px-5 py-3.5">
+        <div className="flex items-center justify-between border-b-[3px] border-[#0e1117] bg-white px-4 sm:px-5 py-3">
           <div>
             <h2 className="font-display text-base sm:text-lg font-black text-[#0e1117]">
               Экипировка
             </h2>
             <p className="text-[11px] font-semibold text-slate-500">
-              Выбери 2 оружия и 1 способность перед боем
+              {coopActive
+                ? 'У каждого свой инвентарь: слева Капхед, справа Магмэн'
+                : 'Выбери 2 оружия и 1 способность · Второй игрок: клавиатура + геймпад'}
             </p>
           </div>
           <button
@@ -418,125 +758,58 @@ export const EquipModal: React.FC<EquipModalProps> = ({
           </button>
         </div>
 
-        <div className="flex gap-2 px-4 pt-3">
-          <button
-            type="button"
-            onClick={() => setTab('weapons')}
-            className={`min-h-[42px] flex-1 rounded-xl border-[2.5px] border-[#0e1117] text-xs sm:text-sm font-extrabold transition-colors ${
-              tab === 'weapons' ? 'bg-[#0e1117] text-white' : 'bg-white text-[#0e1117]'
-            }`}
-          >
-            Оружие ({save.ownedWeapons.length}/{WEAPONS.length})
-          </button>
-          <button
-            type="button"
-            onClick={() => setTab('charms')}
-            className={`min-h-[42px] flex-1 rounded-xl border-[2.5px] border-[#0e1117] text-xs sm:text-sm font-extrabold transition-colors ${
-              tab === 'charms' ? 'bg-[#0e1117] text-white' : 'bg-white text-[#0e1117]'
-            }`}
-          >
-            Способности ({save.ownedCharms.length}/{CHARMS.length})
-          </button>
-        </div>
+        <div className="grid flex-1 grid-cols-1 gap-3 overflow-y-auto p-3 sm:grid-cols-2 sm:p-4">
+          {/* LEFT CARD: Cuphead (Red) */}
+          <PlayerInventoryCard
+            who={1}
+            inv={p1Inv}
+            tab={tab1}
+            onTabChange={setTab1}
+            onEquipWeapon={onEquipWeapon}
+            onToggleCharm={onToggleCharm}
+            gpFocused={!coopActive && gpActive}
+            focusIdx={focusIdx}
+            slotFocus={slotFocus}
+          />
 
-        <div className="flex-1 overflow-y-auto p-4 space-y-2.5">
-          {tab === 'weapons' ? (
-            WEAPONS.filter((w) => save.ownedWeapons.includes(w.id)).map((w) => {
-              const isPrimary = save.equippedPrimary === w.id;
-              const isSecondary = save.equippedSecondary === w.id;
-              return (
-                <div
-                  key={w.id}
-                  className="ink-panel-sm flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 rounded-2xl bg-white p-3"
-                >
-                  <div className="flex items-center gap-3 min-w-0">
-                    <div
-                      className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border-[2.5px] border-[#0e1117]"
-                      style={{ backgroundColor: w.color }}
-                    >
-                      <Sparkles className="h-5 w-5 text-white" />
-                    </div>
-                    <div className="min-w-0">
-                      <div className="text-sm font-extrabold text-[#0e1117] truncate">
-                        {w.name}
-                      </div>
-                      <div className="text-xs text-slate-500">
-                        {w.shortTag} · Урон <span className="font-mono-num">{w.damage}</span>
-                      </div>
-                    </div>
-                  </div>
-                  <div className="grid grid-cols-2 gap-1.5 shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => onEquipWeapon(w.id, 'primary')}
-                      className={`ink-btn flex min-h-[40px] items-center justify-center gap-1 rounded-xl px-3 text-xs font-extrabold whitespace-nowrap ${
-                        isPrimary ? 'bg-emerald-500 text-white' : 'bg-slate-100 text-[#0e1117]'
-                      }`}
-                    >
-                      {isPrimary && <Check className="h-3.5 w-3.5" />}
-                      <span>Слот 1</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => onEquipWeapon(w.id, 'secondary')}
-                      className={`ink-btn flex min-h-[40px] items-center justify-center gap-1 rounded-xl px-3 text-xs font-extrabold whitespace-nowrap ${
-                        isSecondary ? 'bg-sky-500 text-white' : 'bg-slate-100 text-[#0e1117]'
-                      }`}
-                    >
-                      {isSecondary && <Check className="h-3.5 w-3.5" />}
-                      <span>Слот 2</span>
-                    </button>
-                  </div>
-                </div>
-              );
-            })
-          ) : save.ownedCharms.length === 0 ? (
-            <div className="rounded-2xl border-2 border-dashed border-slate-300 bg-white/75 p-6 text-center text-sm font-bold text-slate-500">
-              Способностей пока нет. Загляни в Лавку Кролика!
-            </div>
+          {/* RIGHT CARD: Mugman (Blue) when joined, OR turned face-down labeled «Ушёл» */}
+          {coopActive && onEquipWeaponP2 && onToggleCharmP2 ? (
+            <PlayerInventoryCard
+              who={2}
+              inv={p2Inv}
+              tab={tab2}
+              onTabChange={setTab2}
+              onEquipWeapon={onEquipWeaponP2}
+              onToggleCharm={onToggleCharmP2}
+              gpFocused={coopActive && gpActive}
+              focusIdx={focusIdx}
+              slotFocus={slotFocus}
+            />
           ) : (
-            CHARMS.filter((c) => save.ownedCharms.includes(c.id)).map((c) => {
-              const equipped = save.equippedCharm === c.id;
-              return (
-                <div
-                  key={c.id}
-                  className="ink-panel-sm flex items-center justify-between gap-2.5 rounded-2xl bg-white p-3"
-                >
-                  <div className="flex items-center gap-3 min-w-0">
-                      <div
-                        className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border-[2.5px] border-[#0e1117]"
-                        style={{ backgroundColor: c.color }}
-                      >
-                        {c.id === 'astral_cookie' ? (
-                          <Sparkles className="h-5 w-5 text-white" />
-                        ) : (
-                          <Shield className="h-5 w-5 text-white" />
-                        )}
-                      </div>
-                      <div className="min-w-0">
-                        <div className="text-sm font-extrabold text-[#0e1117] truncate">
-                          {c.name}
-                        </div>
-                        <div className="text-xs text-slate-500">
-                          {c.id === 'astral_cookie'
-                            ? 'Персонаж · 4 HP · 2× прыжок · Пари на рывок'
-                            : c.shortTag}
-                        </div>
-                      </div>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => onToggleCharm(c.id)}
-                    className={`ink-btn flex min-h-[40px] items-center gap-1 rounded-xl px-3.5 text-xs font-extrabold whitespace-nowrap ${
-                      equipped ? 'bg-emerald-500 text-white' : 'bg-slate-100 text-[#0e1117]'
-                    }`}
-                  >
-                    {equipped && <Check className="h-3.5 w-3.5" />}
-                    <span>{equipped ? 'Надето' : 'Надеть'}</span>
-                  </button>
+            <div className="relative flex min-h-[240px] flex-col items-center justify-center overflow-hidden rounded-2xl border-[3px] border-[#0e1117] bg-[#7f1d1d] p-5 text-center shadow-[0_5px_0_#0e1117]">
+              {/* Card-back diamond pattern */}
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-2 rounded-xl border-[3px] border-amber-300/80 opacity-90"
+                style={{
+                  backgroundColor: '#991b1b',
+                  backgroundImage:
+                    'repeating-linear-gradient(45deg, rgba(251,191,36,0.28) 0 10px, transparent 10px 22px), repeating-linear-gradient(-45deg, rgba(251,191,36,0.28) 0 10px, transparent 10px 22px)',
+                }}
+              />
+              {/* Turned-back badge */}
+              <div className="relative z-10 flex flex-col items-center gap-2 rounded-2xl border-[3.5px] border-[#0e1117] bg-[#fef3c7] px-6 py-4 shadow-[0_5px_0_#0e1117]">
+                <div className="opacity-45 grayscale">
+                  <MugmanAvatar className="h-14 w-14" />
                 </div>
-              );
-            })
+                <div className="font-display text-3xl font-black tracking-wide text-[#0e1117] uppercase">
+                  Ушёл
+                </div>
+                <div className="max-w-[190px] text-[11px] font-bold leading-snug text-amber-900">
+                  Нажми клавиатуру и геймпад одновременно, чтобы позвать Магмэна
+                </div>
+              </div>
+            </div>
           )}
         </div>
       </div>

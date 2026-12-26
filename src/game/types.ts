@@ -139,6 +139,14 @@ export interface RunGunRecord {
   coinsCollected: number;
 }
 
+export interface PlayerInventory {
+  ownedWeapons: WeaponId[];
+  equippedPrimary: WeaponId;
+  equippedSecondary: WeaponId | null;
+  ownedCharms: CharmId[];
+  equippedCharm: CharmId | null;
+}
+
 export interface SaveData {
   version: number;
   coins: number;
@@ -147,6 +155,7 @@ export interface SaveData {
   equippedSecondary: WeaponId | null;
   ownedCharms: CharmId[];
   equippedCharm: CharmId | null;
+  p2?: PlayerInventory;
   bosses: Record<BossId, BossRecord>;
   runGun: RunGunRecord;
   achievements: string[];
@@ -212,4 +221,15 @@ export interface BattleHudSnapshot {
   runGunProgress?: number; // 0..100
   runGunCoins?: number;
   pacifistIntact?: boolean;
+  // Two-Player Co-op (Mugman) HUD state
+  coopActive?: boolean;
+  p1Dead?: boolean;
+  p1Ghost?: boolean;
+  p2Hp?: number;
+  p2MaxHp?: number;
+  p2ExCharge?: number;
+  p2ActiveWeapon?: WeaponId;
+  p2SecondaryWeapon?: WeaponId | null;
+  p2Dead?: boolean;
+  p2Ghost?: boolean;
 }

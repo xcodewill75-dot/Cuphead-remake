@@ -27,10 +27,13 @@ import { TouchControls } from './TouchControls';
 interface OverworldViewProps {
   save: SaveData;
   showTouch: boolean;
+  coopActive?: boolean;
   onSaveMapPos: (pos: { x: number; y: number }) => void;
   onOpenShop: () => void;
   onEquipWeapon: (id: WeaponId, slot: 'primary' | 'secondary') => void;
   onToggleCharm: (id: CharmId) => void;
+  onEquipWeaponP2?: (id: WeaponId, slot: 'primary' | 'secondary') => void;
+  onToggleCharmP2?: (id: CharmId) => void;
   onStartTutorial: () => void;
   onStartRunGun: () => void;
   onStartBoss: (bossId: BossId, difficulty: Difficulty) => void;
@@ -43,10 +46,13 @@ interface OverworldViewProps {
 export const OverworldView: React.FC<OverworldViewProps> = ({
   save,
   showTouch,
+  coopActive = false,
   onSaveMapPos,
   onOpenShop,
   onEquipWeapon,
   onToggleCharm,
+  onEquipWeaponP2,
+  onToggleCharmP2,
   onStartTutorial,
   onStartRunGun,
   onStartBoss,
@@ -187,7 +193,7 @@ export const OverworldView: React.FC<OverworldViewProps> = ({
       if (gp.connected && engineRef.current) {
         if (modalOpenRef.current.boss || modalOpenRef.current.equip) {
           engineRef.current.setMoveVector(0, 0);
-          if (gp.backPressed) {
+          if (gp.backPressed || (modalOpenRef.current.equip && gp.dashPressed)) {
             setSelectedBossId(null);
             setEquipOpen(false);
           } else if (modalOpenRef.current.boss && selectedBossIdRef.current) {
@@ -215,7 +221,10 @@ export const OverworldView: React.FC<OverworldViewProps> = ({
             engineRef.current.setMoveVector(0, 0);
             wasMoving = false;
           }
-          if (gp.confirmPressed && nearbyNodeRef.current) {
+          if (gp.dashPressed) {
+            engineRef.current.setMoveVector(0, 0);
+            setEquipOpen(true);
+          } else if (gp.confirmPressed && nearbyNodeRef.current) {
             openNodeRef.current(nearbyNodeRef.current);
           }
         }
@@ -527,8 +536,11 @@ export const OverworldView: React.FC<OverworldViewProps> = ({
       {equipOpen && (
         <EquipModal
           save={save}
+          coopActive={coopActive}
           onEquipWeapon={onEquipWeapon}
           onToggleCharm={onToggleCharm}
+          onEquipWeaponP2={onEquipWeaponP2}
+          onToggleCharmP2={onToggleCharmP2}
           onClose={() => setEquipOpen(false)}
         />
       )}
