@@ -1,0 +1,318 @@
+import { GameSettings } from './types';
+
+type MusicTrack =
+  | 'none'
+  | 'title'
+  | 'overworld'
+  | 'shop'
+  | 'volt_diva'
+  | 'chrono_titan'
+  | 'nitro_kraken'
+  | 'astra_sphinx'
+  | 'tutorial';
+
+const TRACK_URLS: Record<Exclude<MusicTrack, 'none'>, string> = {
+  title: '/assets/aistudio/01_-dont-deal-with-the-devil_786a2539.mp3',
+  overworld: '/assets/aistudio/06_-inkwell-isle-one_a68f30f5.mp3',
+  shop: '/assets/aistudio/cuphead_35._Kristofer_Maddigan_-_Porkrinds_Shop_de38d188.mp3',
+  tutorial: '/assets/aistudio/06_-inkwell-isle-one_a68f30f5.mp3',
+  volt_diva: '/assets/aistudio/07_-botanic-panic_6e53565f.mp3',
+  chrono_titan: '/assets/aistudio/07_-botanic-panic_6e53565f.mp3',
+  nitro_kraken: '/assets/aistudio/07_-botanic-panic_6e53565f.mp3',
+  astra_sphinx: '/assets/aistudio/07_-botanic-panic_6e53565f.mp3',
+};
+
+const KNOCKOUT_URL = '/assets/aistudio/cuphead-a-knockout-sound_47eb20ae.mp3';
+
+class ArcadeAudio {
+  private ctx: AudioContext | null = null;
+  private sfxGain: GainNode | null = null;
+  private settings: GameSettings = {
+    sfxEnabled: true,
+    sfxVolume: 0.75,
+    musicEnabled: true,
+    musicVolume: 0.45,
+    graphics: 'high',
+    touchMode: 'auto',
+    autoFire: true,
+  };
+
+  private musicCache = new Map<string, HTMLAudioElement>();
+  private knockoutAudio: HTMLAudioElement | null = null;
+  private currentTrack: MusicTrack = 'none';
+  private activeUrl: string | null = null;
+  private unlocked = false;
+  private musicPaused = false;
+  private musicDucked = false;
+
+  private getMusicEl(url: string): HTMLAudioElement {
+    let el = this.musicCache.get(url);
+    if (!el) {
+      el = new Audio(url);
+      el.loop = true;
+      el.preload = 'auto';
+      el.setAttribute('playsinline', 'true');
+      this.musicCache.set(url, el);
+    }
+    return el;
+  }
+
+  private getKnockoutEl(): HTMLAudioElement {
+    if (!this.knockoutAudio) {
+      const el = new Audio(KNOCKOUT_URL);
+      el.loop = false;
+      el.preload = 'auto';
+      el.setAttribute('playsinline', 'true');
+      this.knockoutAudio = el;
+    }
+    return this.knockoutAudio;
+  }
+
+  public configure(settings: GameSettings): void {
+    this.settings = settings;
+    this.updateGains();
+    this.syncMusicState();
+  }
+
+  public unlock(): void {
+    this.unlocked = true;
+    try {
+      if (!this.ctx) {
+        const AudioCtx =
+          window.AudioContext ||
+          (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+        if (AudioCtx) {
+          this.ctx = new AudioCtx();
+          this.sfxGain = this.ctx.createGain();
+          this.sfxGain.connect(this.ctx.destination);
+        }
+      }
+      if (this.ctx && this.ctx.state === 'suspended') {
+        void this.ctx.resume();
+      }
+      this.updateGains();
+      // Preload knockout sound so it fires with minimal delay on boss KO
+      this.getKnockoutEl().load();
+      this.syncMusicState();
+    } catch {
+      // Ignore audio errors on restricted devices
+    }
+  }
+
+  private updateGains(): void {
+    if (this.sfxGain) {
+      this.sfxGain.gain.value = this.settings.sfxEnabled ? this.settings.sfxVolume * 0.35 : 0;
+    }
+    if (this.activeUrl) {
+      const el = this.musicCache.get(this.activeUrl);
+      if (el) {
+        el.volume = this.computeMusicVolume();
+      }
+    }
+    if (this.knockoutAudio) {
+      this.knockoutAudio.volume = this.settings.sfxEnabled
+        ? Math.min(1, this.settings.sfxVolume * 0.95)
+        : 0;
+    }
+  }
+
+  private computeMusicVolume(): number {
+    if (!this.settings.musicEnabled) return 0;
+    const base = Math.max(0, Math.min(1, this.settings.musicVolume));
+    if (this.musicDucked) return base * 0.12;
+    if (this.musicPaused) return base * 0.25;
+    return base;
+  }
+
+  private stopAllMusicExcept(keepUrl: string | null): void {
+    this.musicCache.forEach((el, url) => {
+      if (url !== keepUrl && !el.paused) {
+        el.pause();
+        el.currentTime = 0;
+      }
+    });
+  }
+
+  private syncMusicState(): void {
+    if (this.currentTrack === 'none') {
+      this.stopAllMusicExcept(null);
+      this.activeUrl = null;
+      return;
+    }
+
+    const url = TRACK_URLS[this.currentTrack];
+    this.stopAllMusicExcept(url);
+    this.activeUrl = url;
+
+    const el = this.getMusicEl(url);
+    el.volume = this.computeMusicVolume();
+
+    if (!this.settings.musicEnabled || this.musicDucked) {
+      if (!el.paused) el.pause();
+      return;
+    }
+
+    if (this.musicPaused) {
+      if (!el.paused) el.pause();
+      return;
+    }
+
+    if (this.unlocked && el.paused) {
+      void el.play().catch(() => {
+        // Ignore autoplay rejection until next user gesture
+      });
+    }
+  }
+
+  public setTrack(track: MusicTrack): void {
+    if (this.currentTrack === track && !this.musicDucked) {
+      this.syncMusicState();
+      return;
+    }
+
+    const prevUrl = this.activeUrl;
+    this.currentTrack = track;
+    this.musicPaused = false;
+    this.musicDucked = false;
+
+    const nextUrl = track === 'none' ? null : TRACK_URLS[track];
+    if (nextUrl && nextUrl !== prevUrl) {
+      const el = this.getMusicEl(nextUrl);
+      try {
+        el.currentTime = 0;
+      } catch {
+        // Audio metadata may not be ready yet
+      }
+    }
+    this.syncMusicState();
+  }
+
+  public restartTrack(): void {
+    this.musicPaused = false;
+    this.musicDucked = false;
+    if (this.currentTrack === 'none') return;
+    const url = TRACK_URLS[this.currentTrack];
+    const el = this.getMusicEl(url);
+    try {
+      el.currentTime = 0;
+    } catch {
+      // Ignore if metadata not loaded
+    }
+    this.syncMusicState();
+  }
+
+  public setMusicPaused(paused: boolean): void {
+    this.musicPaused = paused;
+    this.syncMusicState();
+  }
+
+  public knockout(): void {
+    // Pause music so "A Knockout!" announcer rings out clearly
+    this.musicDucked = true;
+    this.syncMusicState();
+
+    if (!this.settings.sfxEnabled) return;
+    try {
+      const el = this.getKnockoutEl();
+      el.volume = Math.min(1, this.settings.sfxVolume * 0.95);
+      el.currentTime = 0;
+      void el.play().catch(() => {
+        // Fallback procedural victory chord if playback is blocked
+        this.victory();
+      });
+    } catch {
+      this.victory();
+    }
+  }
+
+  private playTone(
+    freqStart: number,
+    freqEnd: number,
+    duration: number,
+    type: OscillatorType = 'square',
+    volume = 0.5
+  ): void {
+    if (!this.ctx || !this.sfxGain || !this.settings.sfxEnabled) return;
+    if (this.ctx.state !== 'running') return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const env = this.ctx.createGain();
+    osc.type = type;
+    osc.frequency.setValueAtTime(freqStart, now);
+    osc.frequency.exponentialRampToValueAtTime(Math.max(25, freqEnd), now + duration);
+    env.gain.setValueAtTime(0.001, now);
+    env.gain.exponentialRampToValueAtTime(volume, now + 0.01);
+    env.gain.exponentialRampToValueAtTime(0.001, now + duration);
+    osc.connect(env);
+    env.connect(this.sfxGain);
+    osc.start(now);
+    osc.stop(now + duration + 0.01);
+  }
+
+  public shoot(weaponPitch = 1): void {
+    this.playTone(620 * weaponPitch, 290 * weaponPitch, 0.055, 'square', 0.22);
+  }
+
+  public jump(): void {
+    this.playTone(260, 560, 0.11, 'triangle', 0.4);
+  }
+
+  public dash(): void {
+    this.playTone(540, 140, 0.14, 'sawtooth', 0.28);
+  }
+
+  public parry(): void {
+    this.playTone(680, 1320, 0.16, 'triangle', 0.65);
+    window.setTimeout(() => this.playTone(1046, 1568, 0.18, 'sine', 0.5), 45);
+  }
+
+  public exSpecial(): void {
+    this.playTone(220, 880, 0.22, 'sawtooth', 0.55);
+    window.setTimeout(() => this.playTone(660, 260, 0.25, 'square', 0.45), 90);
+  }
+
+  public hitBoss(): void {
+    this.playTone(220, 110, 0.04, 'triangle', 0.16);
+  }
+
+  public playerHurt(): void {
+    this.playTone(240, 70, 0.24, 'sawtooth', 0.65);
+  }
+
+  public bossPhase(): void {
+    this.playTone(180, 520, 0.28, 'sawtooth', 0.55);
+    window.setTimeout(() => this.playTone(440, 880, 0.24, 'triangle', 0.45), 140);
+  }
+
+  public victory(): void {
+    const notes = [523.3, 659.3, 784.0, 1046.5];
+    notes.forEach((n, i) => {
+      window.setTimeout(() => this.playTone(n, n * 1.02, 0.22, 'triangle', 0.5), i * 110);
+    });
+  }
+
+  public defeat(): void {
+    const notes = [330, 293.7, 246.9, 174.6];
+    notes.forEach((n, i) => {
+      window.setTimeout(() => this.playTone(n, n * 0.96, 0.24, 'sawtooth', 0.38), i * 130);
+    });
+  }
+
+  public buy(): void {
+    this.playTone(587.3, 880, 0.1, 'triangle', 0.48);
+    window.setTimeout(() => this.playTone(880, 1174.7, 0.16, 'sine', 0.5), 80);
+  }
+
+  public click(): void {
+    this.playTone(520, 720, 0.045, 'triangle', 0.24);
+  }
+
+  public achievement(): void {
+    const notes = [659.3, 880.0, 1174.7, 1568.0];
+    notes.forEach((n, i) => {
+      window.setTimeout(() => this.playTone(n, n, 0.18, 'sine', 0.42), i * 85);
+    });
+  }
+}
+
+export const arcadeAudio = new ArcadeAudio();

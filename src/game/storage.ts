@@ -1,0 +1,292 @@
+import { ACHIEVEMENTS, BOSS_IDS } from './catalog';
+import { BossId, BossRecord, Grade, SaveData, WeaponId } from './types';
+
+const STORAGE_KEY = 'cuphead_remake_save_v1';
+
+const EMPTY_RECORD = (): BossRecord => ({
+  simple: false,
+  regular: false,
+  expert: false,
+  bestGrade: null,
+  bestTime: null,
+  noDamage: false,
+});
+
+export function createDefaultSave(): SaveData {
+  return {
+    version: 1,
+    coins: 4, // Starter coins so player can sample the shop early
+    ownedWeapons: ['peashooter'],
+    equippedPrimary: 'peashooter',
+    equippedSecondary: null,
+    ownedCharms: [],
+    equippedCharm: null,
+    bosses: {
+      volt_diva: EMPTY_RECORD(),
+      chrono_titan: EMPTY_RECORD(),
+      nitro_kraken: EMPTY_RECORD(),
+      astra_sphinx: EMPTY_RECORD(),
+    },
+    achievements: [],
+    stats: {
+      totalParries: 0,
+      totalWins: 0,
+      totalDeaths: 0,
+      coinsSpent: 0,
+      totalExUsed: 0,
+      tutorialCompleted: false,
+    },
+    settings: {
+      sfxEnabled: true,
+      sfxVolume: 0.75,
+      musicEnabled: true,
+      musicVolume: 0.45,
+      graphics: 'high',
+      touchMode: 'auto',
+      autoFire: true,
+    },
+    playerMapPos: { x: 0.22, y: 0.52 },
+    updatedAt: Date.now(),
+  };
+}
+
+function normalizeSave(raw: Partial<SaveData> | null | undefined): SaveData {
+  const base = createDefaultSave();
+  if (!raw || typeof raw !== 'object') return base;
+
+  const bosses = { ...base.bosses };
+  for (const id of BOSS_IDS) {
+    const rec = raw.bosses?.[id];
+    if (rec && typeof rec === 'object') {
+      bosses[id] = {
+        simple: Boolean(rec.simple),
+        regular: Boolean(rec.regular),
+        expert: Boolean(rec.expert),
+        bestGrade: (rec.bestGrade as Grade | null) ?? null,
+        bestTime: typeof rec.bestTime === 'number' ? rec.bestTime : null,
+        noDamage: Boolean(rec.noDamage),
+      };
+    }
+  }
+
+  const ownedWeapons: WeaponId[] = Array.isArray(raw.ownedWeapons)
+    ? Array.from(new Set(['peashooter', ...raw.ownedWeapons])) as WeaponId[]
+    : base.ownedWeapons;
+
+  const equippedPrimary = ownedWeapons.includes(raw.equippedPrimary as WeaponId)
+    ? (raw.equippedPrimary as WeaponId)
+    : 'peashooter';
+
+  const equippedSecondary =
+    raw.equippedSecondary &&
+    raw.equippedSecondary !== equippedPrimary &&
+    ownedWeapons.includes(raw.equippedSecondary as WeaponId)
+      ? (raw.equippedSecondary as WeaponId)
+      : null;
+
+  const ownedCharms = Array.isArray(raw.ownedCharms)
+    ? Array.from(new Set(raw.ownedCharms))
+    : [];
+
+  const equippedCharm =
+    raw.equippedCharm && ownedCharms.includes(raw.equippedCharm)
+      ? raw.equippedCharm
+      : null;
+
+  return {
+    version: 1,
+    coins: typeof raw.coins === 'number' && Number.isFinite(raw.coins) ? Math.max(0, Math.floor(raw.coins)) : base.coins,
+    ownedWeapons,
+    equippedPrimary,
+    equippedSecondary,
+    ownedCharms,
+    equippedCharm,
+    bosses,
+    achievements: Array.isArray(raw.achievements) ? Array.from(new Set(raw.achievements)) : [],
+    stats: {
+      totalParries: Math.max(0, Math.floor(raw.stats?.totalParries ?? 0)),
+      totalWins: Math.max(0, Math.floor(raw.stats?.totalWins ?? 0)),
+      totalDeaths: Math.max(0, Math.floor(raw.stats?.totalDeaths ?? 0)),
+      coinsSpent: Math.max(0, Math.floor(raw.stats?.coinsSpent ?? 0)),
+      totalExUsed: Math.max(0, Math.floor(raw.stats?.totalExUsed ?? 0)),
+      tutorialCompleted: Boolean(raw.stats?.tutorialCompleted),
+    },
+    settings: {
+      sfxEnabled: raw.settings?.sfxEnabled ?? base.settings.sfxEnabled,
+      sfxVolume: clamp01(raw.settings?.sfxVolume ?? base.settings.sfxVolume),
+      musicEnabled: raw.settings?.musicEnabled ?? base.settings.musicEnabled,
+      musicVolume: clamp01(raw.settings?.musicVolume ?? base.settings.musicVolume),
+      graphics:
+        raw.settings?.graphics === 'low' ||
+        raw.settings?.graphics === 'medium' ||
+        raw.settings?.graphics === 'high'
+          ? raw.settings.graphics
+          : base.settings.graphics,
+      touchMode:
+        raw.settings?.touchMode === 'auto' ||
+        raw.settings?.touchMode === 'on' ||
+        raw.settings?.touchMode === 'off'
+          ? raw.settings.touchMode
+          : base.settings.touchMode,
+      autoFire: raw.settings?.autoFire ?? base.settings.autoFire,
+    },
+    playerMapPos: {
+      x:
+        typeof raw.playerMapPos?.x === 'number'
+          ? Math.max(0.08, Math.min(0.92, raw.playerMapPos.x))
+          : base.playerMapPos.x,
+      y:
+        typeof raw.playerMapPos?.y === 'number'
+          ? Math.max(0.14, Math.min(0.86, raw.playerMapPos.y))
+          : base.playerMapPos.y,
+    },
+    updatedAt: typeof raw.updatedAt === 'number' ? raw.updatedAt : Date.now(),
+  };
+}
+
+function clamp01(v: number): number {
+  return Math.max(0, Math.min(1, Number.isFinite(v) ? v : 0.5));
+}
+
+export function loadSave(): SaveData {
+  try {
+    const raw = window.localStorage.getItem(STORAGE_KEY);
+    if (!raw) return createDefaultSave();
+    const parsed = JSON.parse(raw) as Partial<SaveData>;
+    return normalizeSave(parsed);
+  } catch {
+    return createDefaultSave();
+  }
+}
+
+export function persistSave(data: SaveData): void {
+  try {
+    const next = { ...data, updatedAt: Date.now() };
+    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+  } catch {
+    // Ignore storage quota errors silently
+  }
+}
+
+export function exportSaveCode(data: SaveData): string {
+  const json = JSON.stringify(data);
+  const bytes = new TextEncoder().encode(json);
+  let binary = '';
+  for (let i = 0; i < bytes.length; i++) {
+    binary += String.fromCharCode(bytes[i]);
+  }
+  return `CH26-${btoa(binary)}`;
+}
+
+export function importSaveCode(code: string): SaveData | null {
+  try {
+    const clean = code.trim();
+    const base64 = clean.startsWith('CH26-') ? clean.slice(5) : clean;
+    const binary = atob(base64);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) {
+      bytes[i] = binary.charCodeAt(i);
+    }
+    const json = new TextDecoder().decode(bytes);
+    const parsed = JSON.parse(json) as Partial<SaveData>;
+    if (!parsed || typeof parsed !== 'object') return null;
+    return normalizeSave(parsed);
+  } catch {
+    return null;
+  }
+}
+
+export function hasAnySaveProgress(data: SaveData): boolean {
+  if (data.stats.tutorialCompleted) return true;
+  if (data.stats.totalWins > 0) return true;
+  if (data.ownedWeapons.length > 1) return true;
+  if (data.ownedCharms.length > 0) return true;
+  return BOSS_IDS.some((id) => {
+    const b = data.bosses[id];
+    return b.simple || b.regular || b.expert;
+  });
+}
+
+export function getAchievementProgress(data: SaveData, achId: string): { current: number; target: number } {
+  const def = ACHIEVEMENTS.find((a) => a.id === achId);
+  if (!def) return { current: 0, target: 1 };
+
+  const regCount = BOSS_IDS.filter((id) => data.bosses[id].regular).length;
+  const expCount = BOSS_IDS.filter((id) => data.bosses[id].expert).length;
+  const anyCount = BOSS_IDS.filter(
+    (id) => data.bosses[id].simple || data.bosses[id].regular || data.bosses[id].expert
+  ).length;
+  const noDmgCount = BOSS_IDS.filter((id) => data.bosses[id].noDamage).length;
+
+  let current = 0;
+  switch (def.kind) {
+    case 'tutorial':
+      current = data.stats.tutorialCompleted ? 1 : 0;
+      break;
+    case 'boss_any':
+      current = anyCount;
+      break;
+    case 'boss_regular':
+      current = regCount;
+      break;
+    case 'all_regular':
+      current = regCount;
+      break;
+    case 'boss_expert':
+      current = expCount;
+      break;
+    case 'all_expert':
+      current = expCount;
+      break;
+    case 'parries':
+      current = data.stats.totalParries;
+      break;
+    case 'no_damage':
+      current = noDmgCount;
+      break;
+    case 'weapons':
+      current = data.ownedWeapons.length;
+      break;
+    case 'shop_spend':
+      current = data.stats.coinsSpent;
+      break;
+  }
+
+  return { current: Math.min(current, def.target), target: def.target };
+}
+
+export function evaluateNewAchievements(data: SaveData): {
+  unlockedIds: string[];
+  bonusCoins: number;
+} {
+  const unlockedIds: string[] = [];
+  let bonusCoins = 0;
+
+  for (const ach of ACHIEVEMENTS) {
+    if (data.achievements.includes(ach.id)) continue;
+    const { current, target } = getAchievementProgress(data, ach.id);
+    if (current >= target) {
+      unlockedIds.push(ach.id);
+      bonusCoins += ach.rewardCoins;
+    }
+  }
+
+  return { unlockedIds, bonusCoins };
+}
+
+export function isExpertUnlocked(data: SaveData, bossId: BossId): boolean {
+  return Boolean(data.bosses[bossId]?.regular);
+}
+
+const GRADE_RANK: Record<Grade, number> = {
+  C: 1,
+  B: 2,
+  A: 3,
+  'A+': 4,
+  S: 5,
+};
+
+export function pickBetterGrade(a: Grade | null, b: Grade): Grade {
+  if (!a) return b;
+  return GRADE_RANK[b] > GRADE_RANK[a] ? b : a;
+}

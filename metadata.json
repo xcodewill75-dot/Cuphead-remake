@@ -1,0 +1,6 @@
+{
+  "name": "CupHead Remake",
+  "description": "Современный аркадный ран-энд-ган в стиле 2026 года с боссами, картой, магазином, обучением, достижениями и джойстиком для телефона.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

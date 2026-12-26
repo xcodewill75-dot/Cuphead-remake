@@ -1,0 +1,583 @@
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  Coins,
+  Heart,
+  Map,
+  Pause,
+  Play,
+  RotateCcw,
+  Settings,
+  Trophy,
+  Zap,
+} from 'lucide-react';
+import { arcadeAudio } from '../game/audio';
+import { BattleEngine } from '../game/battleEngine';
+import { DIFFICULTY_META, getWeapon } from '../game/catalog';
+import {
+  BattleHudSnapshot,
+  BattleResult,
+  Difficulty,
+  Grade,
+  InputState,
+  SaveData,
+  StageId,
+} from '../game/types';
+import { TouchControls } from './TouchControls';
+
+const ROULETTE_GRADES: Grade[] = ['C', 'B', 'A', 'A+', 'S'];
+
+function gradeStyle(g: Grade): string {
+  if (g === 'S') return 'bg-gradient-to-br from-amber-300 via-yellow-400 to-orange-400 text-[#0e1117]';
+  if (g === 'A+' || g === 'A') return 'bg-emerald-400 text-[#0e1117]';
+  if (g === 'B') return 'bg-sky-400 text-[#0e1117]';
+  return 'bg-slate-200 text-[#0e1117]';
+}
+
+interface BattleViewProps {
+  stageId: StageId;
+  difficulty: Difficulty;
+  save: SaveData;
+  showTouch: boolean;
+  onFinish: (result: BattleResult) => BattleResult;
+  onRetry: () => void;
+  onBackToMap: () => void;
+  onOpenSettings: () => void;
+}
+
+export const BattleView: React.FC<BattleViewProps> = ({
+  stageId,
+  difficulty,
+  save,
+  showTouch,
+  onFinish,
+  onRetry,
+  onBackToMap,
+  onOpenSettings,
+}) => {
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const engineRef = useRef<BattleEngine | null>(null);
+  const [paused, setPaused] = useState(false);
+  const [result, setResult] = useState<BattleResult | null>(null);
+  const [displayedGrade, setDisplayedGrade] = useState<Grade>('C');
+  const [gradeLocked, setGradeLocked] = useState(false);
+  const [hud, setHud] = useState<BattleHudSnapshot>({
+    stageId,
+    difficulty,
+    playerHp: save.equippedCharm === 'extra_heart' ? 4 : 3,
+    playerMaxHp: save.equippedCharm === 'extra_heart' ? 4 : 3,
+    exCharge: 0,
+    activeWeapon: save.equippedPrimary,
+    secondaryWeapon: save.equippedSecondary,
+    bossName: '',
+    bossHp: 1,
+    bossMaxHp: 1,
+    bossPhase: 1,
+    bossTotalPhases: 3,
+    timeSec: 0,
+    parries: 0,
+  });
+
+  // Combined keyboard + touch input ref
+  const kbRef = useRef({
+    left: false,
+    right: false,
+    up: false,
+    down: false,
+    jumpHeld: false,
+    shootHeld: false,
+  });
+  const touchRef = useRef({
+    x: 0,
+    y: 0,
+    jumpHeld: false,
+    shootHeld: false,
+  });
+  const edgesRef = useRef({
+    jump: false,
+    dash: false,
+    ex: false,
+    swap: false,
+  });
+
+  const pushInput = () => {
+    const k = kbRef.current;
+    const t = touchRef.current;
+    const mx = Math.abs(t.x) > 0.14 ? t.x : (k.right ? 1 : 0) - (k.left ? 1 : 0);
+    const my = Math.abs(t.y) > 0.14 ? t.y : (k.down ? 1 : 0) - (k.up ? 1 : 0);
+
+    const payload: InputState = {
+      moveX: mx,
+      moveY: my,
+      jumpHeld: k.jumpHeld || t.jumpHeld,
+      jumpPressed: edgesRef.current.jump,
+      shootHeld: k.shootHeld || t.shootHeld,
+      dashPressed: edgesRef.current.dash,
+      exPressed: edgesRef.current.ex,
+      swapPressed: edgesRef.current.swap,
+      duckHeld: k.down || t.y > 0.62,
+    };
+    edgesRef.current = { jump: false, dash: false, ex: false, swap: false };
+    engineRef.current?.setInput(payload);
+  };
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    setPaused(false);
+    setResult(null);
+    arcadeAudio.restartTrack();
+
+    const engine = new BattleEngine(canvas, {
+      stageId,
+      difficulty,
+      primaryWeapon: save.equippedPrimary,
+      secondaryWeapon: save.equippedSecondary,
+      equippedCharm: save.equippedCharm,
+      graphics: save.settings.graphics,
+      autoFire: save.settings.autoFire,
+      onHudUpdate: (snap) => setHud(snap),
+      onFinish: (rawRes) => {
+        const enriched = onFinish(rawRes);
+        setResult(enriched);
+      },
+    });
+    engineRef.current = engine;
+    engine.start();
+
+    const onResize = () => engine.resize();
+    window.addEventListener('resize', onResize);
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Space'].includes(e.code)) {
+        e.preventDefault();
+      }
+      if (e.code === 'Escape' || e.code === 'KeyP') {
+        setPaused((prev) => {
+          const next = !prev;
+          engine.setPaused(next);
+          arcadeAudio.setMusicPaused(next);
+          return next;
+        });
+        return;
+      }
+
+      const k = kbRef.current;
+      if (e.code === 'ArrowLeft' || e.code === 'KeyA') k.left = true;
+      if (e.code === 'ArrowRight' || e.code === 'KeyD') k.right = true;
+      if (e.code === 'ArrowUp' || e.code === 'KeyW') k.up = true;
+      if (e.code === 'ArrowDown' || e.code === 'KeyS') k.down = true;
+      if (e.code === 'Space' || e.code === 'KeyX' || e.code === 'KeyK') {
+        if (!k.jumpHeld) edgesRef.current.jump = true;
+        k.jumpHeld = true;
+      }
+      if (e.code === 'KeyZ' || e.code === 'KeyJ') k.shootHeld = true;
+      if (e.code === 'ShiftLeft' || e.code === 'ShiftRight' || e.code === 'KeyC' || e.code === 'KeyL') {
+        if (!e.repeat) edgesRef.current.dash = true;
+      }
+      if (e.code === 'KeyV' || e.code === 'KeyE') {
+        if (!e.repeat) edgesRef.current.ex = true;
+      }
+      if (e.code === 'KeyQ' || e.code === 'Tab') {
+        e.preventDefault();
+        if (!e.repeat) edgesRef.current.swap = true;
+      }
+      pushInput();
+    };
+
+    const onKeyUp = (e: KeyboardEvent) => {
+      const k = kbRef.current;
+      if (e.code === 'ArrowLeft' || e.code === 'KeyA') k.left = false;
+      if (e.code === 'ArrowRight' || e.code === 'KeyD') k.right = false;
+      if (e.code === 'ArrowUp' || e.code === 'KeyW') k.up = false;
+      if (e.code === 'ArrowDown' || e.code === 'KeyS') k.down = false;
+      if (e.code === 'Space' || e.code === 'KeyX' || e.code === 'KeyK') k.jumpHeld = false;
+      if (e.code === 'KeyZ' || e.code === 'KeyJ') k.shootHeld = false;
+      pushInput();
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
+
+    return () => {
+      window.removeEventListener('resize', onResize);
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+      engine.destroy();
+      engineRef.current = null;
+      arcadeAudio.setMusicPaused(false);
+    };
+    // Intentionally reset only when battle stage/difficulty changes
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [stageId, difficulty]);
+
+  useEffect(() => {
+    engineRef.current?.setGraphics(save.settings.graphics);
+    engineRef.current?.setAutoFire(save.settings.autoFire);
+  }, [save.settings.graphics, save.settings.autoFire]);
+
+  // Smooth spinning grade roulette on victory before slamming onto the real earned grade
+  useEffect(() => {
+    if (!result) {
+      setGradeLocked(false);
+      return;
+    }
+    if (!result.won) {
+      setDisplayedGrade(result.grade);
+      setGradeLocked(true);
+      return;
+    }
+
+    setGradeLocked(false);
+    let cancelled = false;
+    let step = 0;
+    const totalSteps = 18;
+    const timeouts: number[] = [];
+
+    const tick = () => {
+      if (cancelled) return;
+      if (step >= totalSteps) {
+        setDisplayedGrade(result.grade);
+        setGradeLocked(true);
+        arcadeAudio.achievement();
+        return;
+      }
+      setDisplayedGrade(ROULETTE_GRADES[step % ROULETTE_GRADES.length]);
+      if (step % 2 === 0) arcadeAudio.click();
+      step += 1;
+      // Smoothly decelerate near the end
+      const progress = step / totalSteps;
+      const delay = 55 + Math.pow(progress, 2.2) * 185;
+      timeouts.push(window.setTimeout(tick, delay));
+    };
+
+    // Start spinning right after stats begin appearing
+    timeouts.push(window.setTimeout(tick, 420));
+
+    return () => {
+      cancelled = true;
+      timeouts.forEach((id) => window.clearTimeout(id));
+    };
+  }, [result]);
+
+  const togglePause = () => {
+    if (result) return;
+    setPaused((prev) => {
+      const next = !prev;
+      engineRef.current?.setPaused(next);
+      arcadeAudio.setMusicPaused(next);
+      return next;
+    });
+  };
+
+  const exCards = Math.floor(hud.exCharge / 100);
+  const bossPct = Math.max(0, Math.min(100, (hud.bossHp / Math.max(1, hud.bossMaxHp)) * 100));
+  const activeW = getWeapon(hud.activeWeapon);
+
+  return (
+    <div className="relative h-[100dvh] w-full overflow-hidden bg-[#0e1525]">
+      <canvas ref={canvasRef} className="h-full w-full" />
+
+      {/* Top Combat HUD */}
+      <div className="pointer-events-none fixed inset-x-0 top-0 z-20 flex items-start justify-between gap-2 safe-px safe-pt">
+        {/* Left: HP hearts & EX cards */}
+        <div className="flex flex-col gap-1.5">
+          <div className="ink-panel-sm flex items-center gap-1.5 rounded-xl bg-white/95 px-2.5 py-1.5">
+            {Array.from({ length: hud.playerMaxHp }).map((_, i) => (
+              <Heart
+                key={i}
+                className={`h-5 w-5 transition-transform ${
+                  i < hud.playerHp
+                    ? 'fill-rose-500 text-[#0e1117] scale-100'
+                    : 'fill-slate-200 text-slate-400 scale-90'
+                }`}
+              />
+            ))}
+            <span aria-hidden="true" className="mx-1 text-slate-300">|</span>
+            <span
+              className="text-xs font-extrabold whitespace-nowrap"
+              style={{ color: activeW.color }}
+            >
+              {activeW.name}
+            </span>
+          </div>
+
+          <div className="flex items-center gap-1">
+            {Array.from({ length: 5 }).map((_, i) => {
+              const fill = Math.max(0, Math.min(1, (hud.exCharge - i * 100) / 100));
+              return (
+                <div
+                  key={i}
+                  className="relative h-5 w-7 overflow-hidden rounded-md border-2 border-[#0e1117] bg-white/75"
+                >
+                  <div
+                    className={`h-full transition-all duration-100 ${
+                      exCards >= 5 ? 'bg-gradient-to-r from-amber-300 to-pink-500' : 'bg-amber-400'
+                    }`}
+                    style={{ width: `${fill * 100}%` }}
+                  />
+                  {fill >= 1 && (
+                    <Zap className="absolute inset-0 m-auto h-3 w-3 fill-[#0e1117] text-[#0e1117]" />
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Center: Boss Health Bar or Tutorial Prompt */}
+        <div className="flex-1 max-w-md px-1">
+          {stageId === 'tutorial' ? (
+            <div className="ink-panel-sm mx-auto w-full rounded-xl bg-white/95 px-3 py-2 text-center">
+              <div className="text-[11px] font-extrabold text-emerald-600">
+                Обучение · {hud.tutorialProgress ?? '1/5'}
+              </div>
+              <div className="text-xs sm:text-sm font-bold text-[#0e1117]">
+                {hud.tutorialText ?? 'Двигайся влево или вправо'}
+              </div>
+            </div>
+          ) : (
+            <div className="ink-panel-sm mx-auto w-full rounded-xl bg-white/95 px-3 py-1.5">
+              <div className="mb-1 flex items-center justify-between text-xs font-extrabold text-[#0e1117]">
+                <span className="truncate">{hud.bossName}</span>
+                <span className="font-mono-num text-[11px] text-slate-600 whitespace-nowrap">
+                  {DIFFICULTY_META[difficulty].label} · Ф{hud.bossPhase}/{hud.bossTotalPhases}
+                </span>
+              </div>
+              <div className="relative h-3 w-full overflow-hidden rounded-full border-2 border-[#0e1117] bg-slate-200">
+                <div
+                  className="h-full bg-gradient-to-r from-rose-500 to-amber-400 transition-[width] duration-75"
+                  style={{ width: `${bossPct}%` }}
+                />
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* Right: Timer & Pause */}
+        <div className="pointer-events-auto flex items-center gap-2">
+          <div className="ink-panel-sm hidden sm:flex items-center gap-1.5 rounded-xl bg-white/95 px-2.5 py-2 text-xs font-extrabold text-[#0e1117]">
+            <span className="font-mono-num">{hud.timeSec.toFixed(1)}с</span>
+          </div>
+          <button
+            type="button"
+            onClick={togglePause}
+            aria-label="Пауза"
+            className="ink-btn flex h-11 w-11 items-center justify-center rounded-xl bg-white text-[#0e1117]"
+          >
+            <Pause className="h-5 w-5" />
+          </button>
+        </div>
+      </div>
+
+      {/* Center Action Banner (READY / PHASE / KNOCKOUT) */}
+      {hud.statusBanner && !result && !paused && (
+        <div className="pointer-events-none fixed inset-x-0 top-24 z-20 flex justify-center px-4">
+          <div
+            className="font-display animate-pop-in text-center text-2xl sm:text-4xl font-black text-[#facc15]"
+            style={{
+              textShadow: '0 5px 0 #0e1117',
+              WebkitTextStroke: '1.8px #0e1117',
+            }}
+          >
+            {hud.statusBanner}
+          </div>
+        </div>
+      )}
+
+      {/* Subtle desktop keybind hint */}
+      {!showTouch && !result && !paused && (
+        <div className="pointer-events-none fixed bottom-3 left-1/2 z-10 hidden -translate-x-1/2 md:block rounded-lg bg-[#0e1117]/65 px-3 py-1 text-[11px] font-medium text-white/90">
+          WASD/Стрелки · Z огонь · Space/X прыжок и пари · Shift рывок · V/E супер · Q смена оружия
+        </div>
+      )}
+
+      {/* Mobile Touch Controls */}
+      {showTouch && !paused && !result && (
+        <TouchControls
+          mode="battle"
+          canSwap={Boolean(save.equippedSecondary)}
+          exReady={exCards >= 1}
+          superReady={exCards >= 5}
+          autoFire={save.settings.autoFire}
+          onVector={(x, y) => {
+            touchRef.current.x = x;
+            touchRef.current.y = y;
+            pushInput();
+          }}
+          onJumpChange={(held, pressedEdge) => {
+            touchRef.current.jumpHeld = held;
+            if (pressedEdge) edgesRef.current.jump = true;
+            pushInput();
+          }}
+          onShootChange={(held) => {
+            touchRef.current.shootHeld = held;
+            pushInput();
+          }}
+          onDash={() => {
+            edgesRef.current.dash = true;
+            pushInput();
+          }}
+          onEx={() => {
+            edgesRef.current.ex = true;
+            pushInput();
+          }}
+          onSwap={() => {
+            edgesRef.current.swap = true;
+            pushInput();
+          }}
+        />
+      )}
+
+      {/* Pause Overlay */}
+      {paused && !result && (
+        <div className="fixed inset-0 z-40 flex items-center justify-center bg-[#0e1525]/65 p-4 backdrop-blur-sm">
+          <div className="ink-panel animate-pop-in w-full max-w-sm rounded-3xl bg-white p-6 text-center space-y-4">
+            <h2 className="font-display text-2xl font-black text-[#0e1117]">Пауза</h2>
+            <div className="flex flex-col gap-2.5">
+              <button
+                type="button"
+                onClick={togglePause}
+                className="ink-btn flex min-h-[50px] items-center justify-center gap-2 rounded-xl bg-emerald-400 text-base font-extrabold text-[#0e1117]"
+              >
+                <Play className="h-5 w-5 fill-current" />
+                <span>Продолжить</span>
+              </button>
+              <button
+                type="button"
+                onClick={onRetry}
+                className="ink-btn flex min-h-[48px] items-center justify-center gap-2 rounded-xl bg-amber-300 text-sm font-extrabold text-[#0e1117]"
+              >
+                <RotateCcw className="h-4 w-4" />
+                <span>Начать заново</span>
+              </button>
+              <button
+                type="button"
+                onClick={onOpenSettings}
+                className="ink-btn flex min-h-[48px] items-center justify-center gap-2 rounded-xl bg-slate-100 text-sm font-extrabold text-[#0e1117]"
+              >
+                <Settings className="h-4 w-4" />
+                <span>Настройки</span>
+              </button>
+              <button
+                type="button"
+                onClick={onBackToMap}
+                className="ink-btn flex min-h-[48px] items-center justify-center gap-2 rounded-xl bg-white text-sm font-extrabold text-[#0e1117]"
+              >
+                <Map className="h-4 w-4" />
+                <span>Выйти на карту</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Victory / Defeat Result Summary */}
+      {result && (
+        <div className="fixed inset-0 z-40 flex items-center justify-center bg-[#0e1525]/72 p-3 sm:p-4 backdrop-blur-sm">
+          <div className="ink-panel animate-pop-in max-h-[92dvh] w-full max-w-md overflow-y-auto rounded-3xl bg-white p-4 sm:p-6 text-center space-y-3 sm:space-y-4">
+            <div className="flex flex-col items-center gap-1.5 sm:gap-2">
+              <div
+                className={`flex h-12 w-12 sm:h-16 sm:w-16 items-center justify-center rounded-2xl border-[3px] border-[#0e1117] shadow-[0_4px_0_#0e1117] ${
+                  result.won ? 'bg-[#facc15]' : 'bg-rose-500 text-white'
+                }`}
+              >
+                <Trophy className="h-6 w-6 sm:h-8 sm:w-8" />
+              </div>
+              <h2 className="font-display text-xl sm:text-3xl font-black text-[#0e1117]">
+                {result.won ? 'Победа!' : 'Поражение'}
+              </h2>
+              {result.expertJustUnlocked && (
+                <div className="animate-stat-reveal text-xs font-extrabold text-rose-600" style={{ animationDelay: '180ms' }}>
+                  Открыта сложность Expert для этого босса!
+                </div>
+              )}
+            </div>
+
+            {/* Spinning / Roulette Grade Stamp */}
+            {result.won && (
+              <div className="relative mx-auto flex h-24 w-24 sm:h-28 sm:w-28 items-center justify-center">
+                {gradeLocked && (
+                  <div
+                    aria-hidden="true"
+                    className="animate-burst-ring pointer-events-none absolute inset-0 rounded-full border-4 border-amber-400"
+                  />
+                )}
+                <div
+                  className={`flex h-20 w-20 sm:h-24 sm:w-24 flex-col items-center justify-center rounded-full border-[4px] border-[#0e1117] shadow-[0_5px_0_#0e1117] transition-colors duration-150 ${
+                    gradeLocked
+                      ? `${gradeStyle(displayedGrade)} animate-grade-slam`
+                      : 'bg-slate-100 text-[#0e1117] animate-grade-spin'
+                  }`}
+                >
+                  <span className="text-[9px] sm:text-[10px] font-black uppercase tracking-wider opacity-75">
+                    Оценка
+                  </span>
+                  <span className="font-display text-2xl sm:text-3xl font-black leading-none">
+                    {displayedGrade}
+                  </span>
+                </div>
+              </div>
+            )}
+
+            {/* Staggered Smooth Stats */}
+            <div className="grid grid-cols-3 gap-2 rounded-2xl border-[2.5px] border-[#0e1117] bg-slate-50 p-2.5 sm:p-3">
+              <div className="animate-stat-reveal" style={{ animationDelay: '120ms' }}>
+                <div className="text-[10px] sm:text-[11px] font-bold text-slate-500">Время</div>
+                <div className="font-mono-num text-base sm:text-lg font-extrabold text-[#0e1117]">
+                  {result.timeSec.toFixed(1)}с
+                </div>
+              </div>
+              <div className="animate-stat-reveal" style={{ animationDelay: '260ms' }}>
+                <div className="text-[10px] sm:text-[11px] font-bold text-slate-500">Пари</div>
+                <div className="font-mono-num text-base sm:text-lg font-extrabold text-pink-600">
+                  {result.parries}
+                </div>
+              </div>
+              <div className="animate-stat-reveal" style={{ animationDelay: '400ms' }}>
+                <div className="text-[10px] sm:text-[11px] font-bold text-slate-500">
+                  {result.won ? 'Урон' : 'Ранг'}
+                </div>
+                <div className="font-mono-num text-base sm:text-lg font-extrabold text-emerald-600">
+                  {result.won ? result.damageTaken : result.grade}
+                </div>
+              </div>
+            </div>
+
+            {result.won ? (
+              <div
+                className="animate-stat-reveal flex items-center justify-center gap-2 text-sm sm:text-base font-extrabold text-amber-600"
+                style={{ animationDelay: '520ms' }}
+              >
+                <Coins className="h-5 w-5" />
+                <span className="font-mono-num">+{result.coinsEarned} монет</span>
+              </div>
+            ) : (
+              <div className="animate-stat-reveal text-xs sm:text-sm font-semibold text-slate-600" style={{ animationDelay: '240ms' }}>
+                У босса осталось <span className="font-mono-num font-extrabold">{result.bossHpPercentLeft}%</span> здоровья
+              </div>
+            )}
+
+            <div className="grid grid-cols-2 gap-2.5 sm:gap-3 pt-1">
+              <button
+                type="button"
+                onClick={onRetry}
+                className="ink-btn flex min-h-[48px] sm:min-h-[50px] items-center justify-center gap-2 rounded-2xl bg-amber-300 px-4 py-2 text-sm font-extrabold text-[#0e1117]"
+              >
+                <RotateCcw className="h-4 w-4" />
+                <span>Ещё раз</span>
+              </button>
+              <button
+                type="button"
+                onClick={onBackToMap}
+                className="ink-btn flex min-h-[48px] sm:min-h-[50px] items-center justify-center gap-2 rounded-2xl bg-[#ff4d4f] px-4 py-2 text-sm font-extrabold text-white"
+              >
+                <Map className="h-4 w-4" />
+                <span>На карту</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};

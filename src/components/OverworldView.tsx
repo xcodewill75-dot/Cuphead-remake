@@ -1,0 +1,389 @@
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  Award,
+  Backpack,
+  Coins,
+  Home,
+  Lock,
+  Play,
+  Settings,
+  ShoppingBag,
+  Sparkles,
+  Target,
+  X,
+} from 'lucide-react';
+import { BOSSES, DIFFICULTY_META, getBoss, getWeapon } from '../game/catalog';
+import { MapNode, OverworldEngine } from '../game/mapEngine';
+import { isExpertUnlocked } from '../game/storage';
+import { BossId, CharmId, Difficulty, SaveData, WeaponId } from '../game/types';
+import { EquipModal } from './Modals';
+import { TouchControls } from './TouchControls';
+
+interface OverworldViewProps {
+  save: SaveData;
+  showTouch: boolean;
+  onSaveMapPos: (pos: { x: number; y: number }) => void;
+  onOpenShop: () => void;
+  onEquipWeapon: (id: WeaponId, slot: 'primary' | 'secondary') => void;
+  onToggleCharm: (id: CharmId) => void;
+  onStartTutorial: () => void;
+  onStartBoss: (bossId: BossId, difficulty: Difficulty) => void;
+  onOpenAchievements: () => void;
+  onOpenSettings: () => void;
+  onGoTitle: () => void;
+}
+
+export const OverworldView: React.FC<OverworldViewProps> = ({
+  save,
+  showTouch,
+  onSaveMapPos,
+  onOpenShop,
+  onEquipWeapon,
+  onToggleCharm,
+  onStartTutorial,
+  onStartBoss,
+  onOpenAchievements,
+  onOpenSettings,
+  onGoTitle,
+}) => {
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const engineRef = useRef<OverworldEngine | null>(null);
+  const saveRef = useRef(save);
+  saveRef.current = save;
+
+  const [nearbyNode, setNearbyNode] = useState<MapNode | null>(null);
+  const [selectedBossId, setSelectedBossId] = useState<BossId | null>(null);
+  const [difficulty, setDifficulty] = useState<Difficulty>('regular');
+  const [equipOpen, setEquipOpen] = useState(false);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const engine = new OverworldEngine(
+      canvas,
+      saveRef.current,
+      (node) => setNearbyNode(node),
+      onSaveMapPos
+    );
+    engineRef.current = engine;
+    engine.start();
+
+    const onResize = () => engine.resize();
+    window.addEventListener('resize', onResize);
+
+    // Keyboard WASD / Arrows walking
+    const keys = new Set<string>();
+    const syncKeys = () => {
+      let mx = 0;
+      let my = 0;
+      if (keys.has('ArrowLeft') || keys.has('KeyA')) mx -= 1;
+      if (keys.has('ArrowRight') || keys.has('KeyD')) mx += 1;
+      if (keys.has('ArrowUp') || keys.has('KeyW')) my -= 1;
+      if (keys.has('ArrowDown') || keys.has('KeyS')) my += 1;
+      engine.setMoveVector(mx, my);
+    };
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Space'].includes(e.code)) {
+        e.preventDefault();
+      }
+      if (e.code === 'Enter' || e.code === 'Space') {
+        return;
+      }
+      keys.add(e.code);
+      syncKeys();
+    };
+
+    const onKeyUp = (e: KeyboardEvent) => {
+      keys.delete(e.code);
+      syncKeys();
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
+
+    return () => {
+      window.removeEventListener('resize', onResize);
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+      engine.destroy();
+      engineRef.current = null;
+    };
+  }, [onSaveMapPos]);
+
+  useEffect(() => {
+    engineRef.current?.updateSave(save);
+  }, [save]);
+
+  const openNode = (node: MapNode) => {
+    if (node.kind === 'tutorial') {
+      onStartTutorial();
+    } else if (node.kind === 'shop') {
+      onOpenShop();
+    } else {
+      const id = node.id as BossId;
+      setSelectedBossId(id);
+      setDifficulty(isExpertUnlocked(save, id) ? 'regular' : 'regular');
+    }
+  };
+
+  // Enter / Space trigger for nearby node
+  useEffect(() => {
+    const onEnter = (e: KeyboardEvent) => {
+      if (selectedBossId || equipOpen) return;
+      if ((e.code === 'Enter' || e.code === 'Space') && nearbyNode) {
+        e.preventDefault();
+        openNode(nearbyNode);
+      }
+    };
+    window.addEventListener('keydown', onEnter);
+    return () => window.removeEventListener('keydown', onEnter);
+  });
+
+  const handleCanvasPointer = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (!engineRef.current || selectedBossId || equipOpen) return;
+    const direct = engineRef.current.walkToClientPoint(e.clientX, e.clientY);
+    if (direct) openNode(direct);
+  };
+
+  const selectedBoss = selectedBossId ? getBoss(selectedBossId) : null;
+  const selectedRec = selectedBossId ? save.bosses[selectedBossId] : null;
+  const expertOpen = selectedBossId ? isExpertUnlocked(save, selectedBossId) : false;
+
+  const clearedRegular = BOSSES.filter((b) => save.bosses[b.id].regular).length;
+  const clearedExpert = BOSSES.filter((b) => save.bosses[b.id].expert).length;
+
+  return (
+    <div className="relative h-[100dvh] w-full overflow-hidden bg-sky-400">
+      <canvas
+        ref={canvasRef}
+        onPointerDown={handleCanvasPointer}
+        className="h-full w-full cursor-pointer"
+      />
+
+      {/* Top HUD Bar */}
+      <header className="pointer-events-none fixed inset-x-0 top-0 z-20 flex items-center justify-between gap-2 safe-px safe-pt">
+        <div className="pointer-events-auto flex items-center gap-2">
+          <button
+            type="button"
+            onClick={onGoTitle}
+            aria-label="На главную"
+            className="ink-btn flex h-11 w-11 items-center justify-center rounded-xl bg-white text-[#0e1117]"
+          >
+            <Home className="h-5 w-5" />
+          </button>
+
+          <div className="ink-panel-sm flex items-center gap-2.5 rounded-xl bg-white/95 px-3 py-2 text-xs sm:text-sm font-bold text-[#0e1117]">
+            <span className="flex items-center gap-1 text-amber-600">
+              <Coins className="h-4 w-4" />
+              <span className="font-mono-num">{save.coins}</span>
+            </span>
+            <span aria-hidden="true" className="text-slate-300">·</span>
+            <span className="hidden sm:inline text-slate-600">
+              {getWeapon(save.equippedPrimary).name}
+              {save.equippedSecondary ? ` / ${getWeapon(save.equippedSecondary).name}` : ''}
+            </span>
+            <span className="sm:hidden font-mono-num text-slate-700">
+              {clearedRegular}/4
+            </span>
+          </div>
+        </div>
+
+        <div className="pointer-events-auto flex items-center gap-1.5 sm:gap-2">
+          <button
+            type="button"
+            onClick={() => setEquipOpen(true)}
+            aria-label="Экипировка"
+            className="ink-btn flex h-11 items-center gap-1.5 rounded-xl bg-sky-300 px-2.5 sm:px-3 text-xs sm:text-sm font-extrabold text-[#0e1117] whitespace-nowrap"
+          >
+            <Backpack className="h-4 w-4 shrink-0" />
+            <span className="hidden md:inline">Экипировка</span>
+          </button>
+          <button
+            type="button"
+            onClick={onOpenShop}
+            aria-label="Магазин"
+            className="ink-btn flex h-11 items-center gap-1.5 rounded-xl bg-orange-400 px-2.5 sm:px-3 text-xs sm:text-sm font-extrabold text-[#0e1117] whitespace-nowrap"
+          >
+            <ShoppingBag className="h-4 w-4 shrink-0" />
+            <span className="hidden md:inline">Магазин</span>
+          </button>
+          <button
+            type="button"
+            onClick={onOpenAchievements}
+            aria-label="Достижения"
+            className="ink-btn flex h-11 w-11 items-center justify-center rounded-xl bg-amber-300 text-[#0e1117]"
+          >
+            <Award className="h-5 w-5" />
+          </button>
+          <button
+            type="button"
+            onClick={onOpenSettings}
+            aria-label="Настройки"
+            className="ink-btn flex h-11 w-11 items-center justify-center rounded-xl bg-white text-[#0e1117]"
+          >
+            <Settings className="h-5 w-5" />
+          </button>
+        </div>
+      </header>
+
+      {/* Progress readout on desktop bottom-left */}
+      <div className="pointer-events-none fixed bottom-4 left-4 z-10 hidden md:flex items-center gap-3 rounded-xl border-[2.5px] border-[#0e1117] bg-white/90 px-3.5 py-2 text-xs font-bold text-[#0e1117] shadow-[0_3px_0_#0e1117]">
+        <span>Regular</span>
+        <span className="font-mono-num text-amber-600">{clearedRegular}/4</span>
+        <span aria-hidden="true" className="text-slate-300">·</span>
+        <span>Expert</span>
+        <span className="font-mono-num text-rose-600">{clearedExpert}/4</span>
+        <span aria-hidden="true" className="text-slate-300">·</span>
+        <span className="text-slate-500">WASD или тап по острову</span>
+      </div>
+
+      {/* Floating Proximity Action Button */}
+      {nearbyNode && !selectedBossId && !equipOpen && (
+        <div className="pointer-events-auto fixed bottom-6 left-1/2 z-20 -translate-x-1/2 safe-pb">
+          <button
+            type="button"
+            onClick={() => openNode(nearbyNode)}
+            className="ink-btn animate-pop-in flex min-h-[54px] items-center gap-2.5 rounded-2xl bg-[#ff4d4f] px-6 py-3 text-base font-extrabold text-white whitespace-nowrap"
+          >
+            {nearbyNode.kind === 'tutorial' ? (
+              <Target className="h-5 w-5" />
+            ) : nearbyNode.kind === 'shop' ? (
+              <ShoppingBag className="h-5 w-5" />
+            ) : (
+              <Play className="h-5 w-5 fill-current" />
+            )}
+            <span>
+              {nearbyNode.kind === 'boss' ? `Бой: ${nearbyNode.label}` : nearbyNode.label}
+            </span>
+          </button>
+        </div>
+      )}
+
+      {/* Optional Mobile Joystick on Map */}
+      {showTouch && !selectedBossId && !equipOpen && (
+        <TouchControls
+          mode="map"
+          onVector={(x, y) => engineRef.current?.setMoveVector(x, y)}
+        />
+      )}
+
+      {/* Boss Difficulty Select Modal */}
+      {selectedBoss && selectedRec && (
+        <div
+          className="fixed inset-0 z-40 flex items-center justify-center bg-[#0e1525]/65 p-4 backdrop-blur-sm"
+          onClick={() => setSelectedBossId(null)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="ink-panel animate-pop-in relative w-full max-w-md overflow-hidden rounded-3xl bg-white"
+          >
+            <button
+              type="button"
+              onClick={() => setSelectedBossId(null)}
+              aria-label="Закрыть"
+              className="ink-btn absolute right-3 top-3 z-10 flex h-10 w-10 items-center justify-center rounded-xl bg-white text-[#0e1117]"
+            >
+              <X className="h-5 w-5" />
+            </button>
+
+            <div className="relative h-48 w-full overflow-hidden border-b-[3px] border-[#0e1117]">
+              <img
+                src={selectedBoss.portrait}
+                alt={selectedBoss.name}
+                referrerPolicy="no-referrer"
+                className="h-full w-full object-cover object-center"
+              />
+              <div className="absolute inset-0 bg-gradient-to-t from-[#0e1117]/85 via-[#0e1117]/20 to-transparent" />
+              <div className="absolute bottom-3 left-4 right-4 text-white">
+                <div className="text-xs font-semibold text-white/85">{selectedBoss.arenaName}</div>
+                <h2 className="font-display text-2xl font-black leading-tight">
+                  {selectedBoss.name}
+                </h2>
+              </div>
+            </div>
+
+            <div className="p-4 space-y-4">
+              <div className="flex items-center justify-between text-xs font-semibold text-slate-600">
+                <span>{selectedBoss.subtitle}</span>
+                {selectedRec.bestGrade && (
+                  <span className="font-mono-num font-extrabold text-emerald-600">
+                    Ранг {selectedRec.bestGrade}
+                  </span>
+                )}
+              </div>
+
+              {/* 3 Difficulty Selectors */}
+              <div className="grid grid-cols-3 gap-2">
+                {(['simple', 'regular', 'expert'] as Difficulty[]).map((d) => {
+                  const meta = DIFFICULTY_META[d];
+                  const locked = d === 'expert' && !expertOpen;
+                  const active = difficulty === d && !locked;
+                  const cleared = selectedRec[d];
+
+                  return (
+                    <button
+                      key={d}
+                      type="button"
+                      disabled={locked}
+                      onClick={() => setDifficulty(d)}
+                      className={`ink-btn flex flex-col items-center justify-center gap-1 rounded-xl px-2 py-2.5 text-center ${
+                        locked
+                          ? 'bg-slate-200 text-slate-500'
+                          : active
+                            ? 'bg-[#0e1117] text-white'
+                            : 'bg-slate-50 text-[#0e1117]'
+                      }`}
+                    >
+                      <div className="flex items-center gap-1 text-xs sm:text-sm font-extrabold">
+                        {locked && <Lock className="h-3.5 w-3.5" />}
+                        <span>{meta.label}</span>
+                      </div>
+                      <span
+                        className={`text-[10px] font-semibold ${
+                          active ? 'text-amber-300' : 'text-slate-500'
+                        }`}
+                      >
+                        {locked
+                          ? 'Нужен Regular'
+                          : cleared
+                            ? 'Пройдено ✓'
+                            : `+${selectedBoss.rewardCoins[d]} мон.`}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              <p className="text-xs text-slate-500 text-center">
+                {DIFFICULTY_META[difficulty].subtitle}
+                {!expertOpen && ' · Пройди Regular, чтобы открыть Expert.'}
+              </p>
+
+              <button
+                type="button"
+                onClick={() => {
+                  const id = selectedBoss.id;
+                  setSelectedBossId(null);
+                  onStartBoss(id, difficulty);
+                }}
+                className="ink-btn flex min-h-[54px] w-full items-center justify-center gap-2 rounded-2xl bg-[#ff4d4f] px-6 py-3 text-base font-extrabold text-white"
+              >
+                <Sparkles className="h-5 w-5" />
+                <span>Начать бой · {DIFFICULTY_META[difficulty].label}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+      {equipOpen && (
+        <EquipModal
+          save={save}
+          onEquipWeapon={onEquipWeapon}
+          onToggleCharm={onToggleCharm}
+          onClose={() => setEquipOpen(false)}
+        />
+      )}
+    </div>
+  );
+};

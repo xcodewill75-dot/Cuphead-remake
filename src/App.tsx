@@ -1,0 +1,366 @@
+import React, { useCallback, useEffect, useState } from 'react';
+import { BattleView } from './components/BattleView';
+import { AchievementsModal, SettingsModal } from './components/Modals';
+import { OverworldView } from './components/OverworldView';
+import { ShopView } from './components/ShopView';
+import { TitleScreen } from './components/TitleScreen';
+import { ToastBanner } from './components/ToastBanner';
+import { arcadeAudio } from './game/audio';
+import { ACHIEVEMENTS, getCharm, getWeapon } from './game/catalog';
+import {
+  createDefaultSave,
+  evaluateNewAchievements,
+  hasAnySaveProgress,
+  loadSave,
+  persistSave,
+  pickBetterGrade,
+} from './game/storage';
+import {
+  BattleResult,
+  BossId,
+  CharmId,
+  Difficulty,
+  GameSettings,
+  SaveData,
+  Screen,
+  StageId,
+  WeaponId,
+} from './game/types';
+
+function detectTouchDevice(): boolean {
+  if (typeof window === 'undefined') return false;
+  return (
+    window.matchMedia?.('(pointer: coarse)').matches ||
+    'ontouchstart' in window ||
+    navigator.maxTouchPoints > 0
+  );
+}
+
+export default function App() {
+  const [save, setSave] = useState<SaveData>(() => loadSave());
+  const [screen, setScreen] = useState<Screen>('title');
+  const [battleStage, setBattleStage] = useState<{ stageId: StageId; difficulty: Difficulty }>({
+    stageId: 'volt_diva',
+    difficulty: 'regular',
+  });
+  const [battleNonce, setBattleNonce] = useState(0);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [achievementsOpen, setAchievementsOpen] = useState(false);
+  const [toast, setToast] = useState<{ key: number; title: string; subtitle: string } | null>(null);
+  const [isTouch, setIsTouch] = useState(() => detectTouchDevice());
+
+  useEffect(() => {
+    const check = () => setIsTouch(detectTouchDevice());
+    window.addEventListener('resize', check);
+    return () => window.removeEventListener('resize', check);
+  }, []);
+
+  // Configure audio engine & persist save automatically
+  useEffect(() => {
+    arcadeAudio.configure(save.settings);
+    persistSave(save);
+  }, [save]);
+
+  // Switch music track dynamically by screen / boss
+  useEffect(() => {
+    if (screen === 'title') arcadeAudio.setTrack('title');
+    else if (screen === 'overworld') arcadeAudio.setTrack('overworld');
+    else if (screen === 'shop') arcadeAudio.setTrack('shop');
+    else arcadeAudio.setTrack(battleStage.stageId);
+  }, [screen, battleStage.stageId]);
+
+  // Unlock iOS Web Audio on first user interaction
+  useEffect(() => {
+    const unlock = () => {
+      arcadeAudio.unlock();
+      window.removeEventListener('pointerdown', unlock);
+      window.removeEventListener('keydown', unlock);
+    };
+    window.addEventListener('pointerdown', unlock, { passive: true });
+    window.addEventListener('keydown', unlock);
+    return () => {
+      window.removeEventListener('pointerdown', unlock);
+      window.removeEventListener('keydown', unlock);
+    };
+  }, []);
+
+  const showToast = useCallback((title: string, subtitle: string) => {
+    setToast({ key: Date.now(), title, subtitle });
+    window.setTimeout(() => setToast(null), 3500);
+  }, []);
+
+  const commitSaveWithAchievements = useCallback(
+    (updater: (prev: SaveData) => SaveData) => {
+      setSave((prev) => {
+        const draft = updater(prev);
+        const { unlockedIds, bonusCoins } = evaluateNewAchievements(draft);
+        if (unlockedIds.length === 0) return draft;
+        arcadeAudio.achievement();
+        const firstDef = ACHIEVEMENTS.find((a) => a.id === unlockedIds[0]);
+        if (firstDef) {
+          showToast(firstDef.name, `Награда: +${bonusCoins} мон.`);
+        }
+        return {
+          ...draft,
+          coins: draft.coins + bonusCoins,
+          achievements: [...draft.achievements, ...unlockedIds],
+        };
+      });
+    },
+    [showToast]
+  );
+
+  const handleSaveMapPos = useCallback((pos: { x: number; y: number }) => {
+    setSave((prev) => ({ ...prev, playerMapPos: pos }));
+  }, []);
+
+  const handleUpdateSettings = (next: GameSettings) => {
+    arcadeAudio.click();
+    setSave((prev) => ({ ...prev, settings: next }));
+  };
+
+  const handleBuyWeapon = (id: WeaponId) => {
+    const w = getWeapon(id);
+    if (save.ownedWeapons.includes(id) || save.coins < w.price) return;
+    arcadeAudio.buy();
+    commitSaveWithAchievements((prev) => ({
+      ...prev,
+      coins: prev.coins - w.price,
+      ownedWeapons: [...prev.ownedWeapons, id],
+      equippedSecondary: prev.equippedSecondary ?? id,
+      stats: { ...prev.stats, coinsSpent: prev.stats.coinsSpent + w.price },
+    }));
+  };
+
+  const handleEquipWeapon = (id: WeaponId, slot: 'primary' | 'secondary') => {
+    arcadeAudio.click();
+    setSave((prev) => {
+      if (slot === 'primary') {
+        return {
+          ...prev,
+          equippedPrimary: id,
+          equippedSecondary: prev.equippedSecondary === id ? prev.equippedPrimary : prev.equippedSecondary,
+        };
+      }
+      return {
+        ...prev,
+        equippedSecondary: prev.equippedPrimary === id ? prev.equippedSecondary : id,
+      };
+    });
+  };
+
+  const handleBuyCharm = (id: CharmId) => {
+    const c = getCharm(id);
+    if (!c || save.ownedCharms.includes(id) || save.coins < c.price) return;
+    arcadeAudio.buy();
+    commitSaveWithAchievements((prev) => ({
+      ...prev,
+      coins: prev.coins - c.price,
+      ownedCharms: [...prev.ownedCharms, id],
+      equippedCharm: prev.equippedCharm ?? id,
+      stats: { ...prev.stats, coinsSpent: prev.stats.coinsSpent + c.price },
+    }));
+  };
+
+  const handleToggleCharm = (id: CharmId) => {
+    arcadeAudio.click();
+    setSave((prev) => ({
+      ...prev,
+      equippedCharm: prev.equippedCharm === id ? null : id,
+    }));
+  };
+
+  const handleBattleFinish = useCallback(
+    (raw: BattleResult): BattleResult => {
+      let expertJustUnlocked = false;
+      let firstTimeClear = false;
+
+      commitSaveWithAchievements((prev) => {
+        const nextStats = {
+          ...prev.stats,
+          totalParries: prev.stats.totalParries + raw.parries,
+          totalExUsed: prev.stats.totalExUsed + raw.exUsed,
+          totalWins: prev.stats.totalWins + (raw.won ? 1 : 0),
+          totalDeaths: prev.stats.totalDeaths + (raw.won ? 0 : 1),
+          tutorialCompleted:
+            prev.stats.tutorialCompleted || (raw.stageId === 'tutorial' && raw.won),
+        };
+
+        if (raw.stageId === 'tutorial') {
+          const coinsBonus = raw.won && !prev.stats.tutorialCompleted ? raw.coinsEarned : raw.won ? 1 : 0;
+          firstTimeClear = raw.won && !prev.stats.tutorialCompleted;
+          return {
+            ...prev,
+            coins: prev.coins + coinsBonus,
+            stats: nextStats,
+          };
+        }
+
+        const bossId = raw.stageId as BossId;
+        const oldRec = prev.bosses[bossId];
+        if (!raw.won) {
+          return { ...prev, stats: nextStats };
+        }
+
+        firstTimeClear = !oldRec[raw.difficulty];
+        expertJustUnlocked = raw.difficulty === 'regular' && !oldRec.regular;
+
+        const updatedRec = {
+          simple: oldRec.simple || raw.difficulty === 'simple',
+          regular: oldRec.regular || raw.difficulty === 'regular',
+          expert: oldRec.expert || raw.difficulty === 'expert',
+          bestGrade: pickBetterGrade(oldRec.bestGrade, raw.grade),
+          bestTime:
+            oldRec.bestTime === null
+              ? raw.timeSec
+              : Math.min(oldRec.bestTime, raw.timeSec),
+          noDamage: oldRec.noDamage || raw.damageTaken === 0,
+        };
+
+        return {
+          ...prev,
+          coins: prev.coins + raw.coinsEarned,
+          bosses: { ...prev.bosses, [bossId]: updatedRec },
+          stats: nextStats,
+        };
+      });
+
+      return { ...raw, firstTimeClear, expertJustUnlocked };
+    },
+    [commitSaveWithAchievements]
+  );
+
+  const showTouch =
+    save.settings.touchMode === 'on'
+      ? true
+      : save.settings.touchMode === 'off'
+        ? false
+        : isTouch;
+
+  const startBoss = (bossId: BossId, difficulty: Difficulty) => {
+    arcadeAudio.click();
+    setBattleStage({ stageId: bossId, difficulty });
+    setBattleNonce((n) => n + 1);
+    setScreen('battle');
+  };
+
+  const startTutorial = () => {
+    arcadeAudio.click();
+    setBattleStage({ stageId: 'tutorial', difficulty: 'simple' });
+    setBattleNonce((n) => n + 1);
+    setScreen('battle');
+  };
+
+  return (
+    <main className="relative h-[100dvh] w-full overflow-hidden">
+      {screen === 'title' && (
+        <TitleScreen
+          hasProgress={hasAnySaveProgress(save)}
+          coins={save.coins}
+          unlockedAchievements={save.achievements.length}
+          totalAchievements={ACHIEVEMENTS.length}
+          onPlay={() => {
+            arcadeAudio.click();
+            setScreen('overworld');
+          }}
+          onTutorial={startTutorial}
+          onOpenAchievements={() => {
+            arcadeAudio.click();
+            setAchievementsOpen(true);
+          }}
+          onOpenSettings={() => {
+            arcadeAudio.click();
+            setSettingsOpen(true);
+          }}
+        />
+      )}
+
+      {screen === 'overworld' && (
+        <OverworldView
+          save={save}
+          showTouch={showTouch}
+          onSaveMapPos={handleSaveMapPos}
+          onOpenShop={() => {
+            arcadeAudio.click();
+            setScreen('shop');
+          }}
+          onEquipWeapon={handleEquipWeapon}
+          onToggleCharm={handleToggleCharm}
+          onStartTutorial={startTutorial}
+          onStartBoss={startBoss}
+          onOpenAchievements={() => {
+            arcadeAudio.click();
+            setAchievementsOpen(true);
+          }}
+          onOpenSettings={() => {
+            arcadeAudio.click();
+            setSettingsOpen(true);
+          }}
+          onGoTitle={() => {
+            arcadeAudio.click();
+            setScreen('title');
+          }}
+        />
+      )}
+
+      {screen === 'shop' && (
+        <ShopView
+          save={save}
+          onBack={() => {
+            arcadeAudio.click();
+            setScreen('overworld');
+          }}
+          onBuyWeapon={handleBuyWeapon}
+          onBuyCharm={handleBuyCharm}
+        />
+      )}
+
+      {screen === 'battle' && (
+        <BattleView
+          key={`${battleStage.stageId}-${battleStage.difficulty}-${battleNonce}`}
+          stageId={battleStage.stageId}
+          difficulty={battleStage.difficulty}
+          save={save}
+          showTouch={showTouch}
+          onFinish={handleBattleFinish}
+          onRetry={() => {
+            arcadeAudio.click();
+            setBattleNonce((n) => n + 1);
+          }}
+          onBackToMap={() => {
+            arcadeAudio.click();
+            setScreen('overworld');
+          }}
+          onOpenSettings={() => {
+            arcadeAudio.click();
+            setSettingsOpen(true);
+          }}
+        />
+      )}
+
+      {settingsOpen && (
+        <SettingsModal
+          save={save}
+          onChangeSettings={handleUpdateSettings}
+          onImportSave={(data) => {
+            setSave(data);
+            showToast('Сохранение загружено', 'Прогресс перенесён успешно.');
+          }}
+          onResetSave={() => {
+            setSave(createDefaultSave());
+            setScreen('title');
+          }}
+          onClose={() => setSettingsOpen(false)}
+        />
+      )}
+
+      {achievementsOpen && (
+        <AchievementsModal save={save} onClose={() => setAchievementsOpen(false)} />
+      )}
+
+      {toast && (
+        <ToastBanner key={toast.key} title={toast.title} subtitle={toast.subtitle} />
+      )}
+    </main>
+  );
+}
