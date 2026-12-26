@@ -1,7 +1,9 @@
+import { execFile } from 'child_process';
 import crypto from 'crypto';
 import express from 'express';
 import fs from 'fs';
 import http from 'http';
+import os from 'os';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { createServer as createViteServer } from 'vite';
@@ -407,6 +409,51 @@ async function startServer() {
   app.get('/api/health', (_req, res) => {
     res.json({ ok: true, rooms: rooms.size });
   });
+
+  const zipArchivePath = path.join(os.tmpdir(), 'cuphead-game.zip');
+  let zipBuildPromise: Promise<string> | null = null;
+  const ensureProjectZip = (): Promise<string> => {
+    if (fs.existsSync(zipArchivePath)) {
+      return Promise.resolve(zipArchivePath);
+    }
+    if (zipBuildPromise) return zipBuildPromise;
+    const pyScript = [
+      'import os, sys, zipfile',
+      'root_dir, out_path = sys.argv[1], sys.argv[2]',
+      'tmp_path = out_path + ".tmp"',
+      'exclude_dirs = {"node_modules", "dist", ".git", ".aistudio"}',
+      'exclude_files = {".env", ".env.local"}',
+      'with zipfile.ZipFile(tmp_path, "w", zipfile.ZIP_DEFLATED) as zf:',
+      '    for root, dirs, files in os.walk(root_dir):',
+      '        dirs[:] = [d for d in dirs if d not in exclude_dirs]',
+      '        for f in files:',
+      '            if f in exclude_files or f.endswith(".zip") or (f.startswith(".env.") and f != ".env.example"):',
+      '                continue',
+      '            full = os.path.join(root, f)',
+      '            zf.write(full, os.path.relpath(full, root_dir))',
+      'os.replace(tmp_path, out_path)',
+    ].join('\n');
+    zipBuildPromise = new Promise<string>((resolve, reject) => {
+      execFile('python3', ['-c', pyScript, __dirname, zipArchivePath], { timeout: 60000 }, (err) => {
+        zipBuildPromise = null;
+        if (err) reject(err);
+        else resolve(zipArchivePath);
+      });
+    });
+    return zipBuildPromise;
+  };
+
+  const handleDownloadZip = async (_req: express.Request, res: express.Response) => {
+    try {
+      const filePath = await ensureProjectZip();
+      res.download(filePath, 'cuphead-game.zip');
+    } catch {
+      res.status(500).json({ ok: false, error: 'Не удалось собрать архив игры' });
+    }
+  };
+
+  app.get('/api/download-zip', handleDownloadZip);
+  app.get('/cuphead-game.zip', handleDownloadZip);
 
   app.get('/api/ai/status', (_req, res) => {
     res.json({
