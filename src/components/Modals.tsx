@@ -4,6 +4,7 @@ import {
   Bot,
   Check,
   Copy,
+  Download,
   Music,
   RefreshCw,
   Shield,
@@ -289,6 +290,22 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             {feedback && (
               <div className="text-xs font-bold text-emerald-600">{feedback}</div>
             )}
+          </div>
+
+          {/* Download Project ZIP */}
+          <div className="flex items-center justify-between gap-3 border-t border-slate-200 pt-4">
+            <div>
+              <div className="font-bold text-[#0e1117]">Исходники игры (ZIP)</div>
+              <div className="text-xs text-slate-500">Скачать архив проекта прямо на устройство</div>
+            </div>
+            <a
+              href="/api/download-zip"
+              download="cuphead-game.zip"
+              className="ink-btn flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-xl bg-indigo-500 px-3.5 text-xs font-extrabold text-white"
+            >
+              <Download className="h-4 w-4" />
+              <span>Скачать ZIP</span>
+            </a>
           </div>
 
           {/* Reset Progress */}

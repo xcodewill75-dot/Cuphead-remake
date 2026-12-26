@@ -1,4 +1,3 @@
-import { execFile } from 'child_process';
 import crypto from 'crypto';
 import express from 'express';
 import fs from 'fs';
@@ -6,14 +5,14 @@ import http from 'http';
 import os from 'os';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { createServer as createViteServer } from 'vite';
+import zlib from 'zlib';
 import { WebSocket, WebSocketServer } from 'ws';
 import {
   ALLOWED_AI_COMMANDS,
-  AiCommand,
-  AiCommandPayload,
-  AiCompanionGameState,
-  AiGameToServerMsg,
+  type AiCommand,
+  type AiCommandPayload,
+  type AiCompanionGameState,
+  type AiGameToServerMsg,
 } from './src/game/aiTypes.ts';
 import type {
   ClientToServerMsg,
@@ -417,29 +416,99 @@ async function startServer() {
       return Promise.resolve(zipArchivePath);
     }
     if (zipBuildPromise) return zipBuildPromise;
-    const pyScript = [
-      'import os, sys, zipfile',
-      'root_dir, out_path = sys.argv[1], sys.argv[2]',
-      'tmp_path = out_path + ".tmp"',
-      'exclude_dirs = {"node_modules", "dist", ".git", ".aistudio"}',
-      'exclude_files = {".env", ".env.local"}',
-      'with zipfile.ZipFile(tmp_path, "w", zipfile.ZIP_DEFLATED) as zf:',
-      '    for root, dirs, files in os.walk(root_dir):',
-      '        dirs[:] = [d for d in dirs if d not in exclude_dirs]',
-      '        for f in files:',
-      '            if f in exclude_files or f.endswith(".zip") or (f.startswith(".env.") and f != ".env.example"):',
-      '                continue',
-      '            full = os.path.join(root, f)',
-      '            zf.write(full, os.path.relpath(full, root_dir))',
-      'os.replace(tmp_path, out_path)',
-    ].join('\n');
-    zipBuildPromise = new Promise<string>((resolve, reject) => {
-      execFile('python3', ['-c', pyScript, __dirname, zipArchivePath], { timeout: 60000 }, (err) => {
-        zipBuildPromise = null;
-        if (err) reject(err);
-        else resolve(zipArchivePath);
-      });
+
+    zipBuildPromise = (async () => {
+      const excludeDirs = new Set(['node_modules', 'dist', '.git', '.aistudio']);
+      const excludeFiles = new Set(['.env', '.env.local']);
+      const entries: Array<{ nameBuf: Buffer; crc: number; rawSize: number; compressed: Buffer; offset: number }> = [];
+      const chunks: Buffer[] = [];
+      let offset = 0;
+
+      const walk = (dir: string) => {
+        for (const item of fs.readdirSync(dir, { withFileTypes: true })) {
+          const full = path.join(dir, item.name);
+          if (item.isDirectory()) {
+            if (!excludeDirs.has(item.name)) walk(full);
+            continue;
+          }
+          if (!item.isFile()) continue;
+          if (
+            excludeFiles.has(item.name) ||
+            item.name.endsWith('.zip') ||
+            (item.name.startsWith('.env.') && item.name !== '.env.example')
+          ) {
+            continue;
+          }
+          const rel = path.relative(__dirname, full).replace(/\\/g, '/');
+          const raw = fs.readFileSync(full);
+          const compressed = zlib.deflateRawSync(raw, { level: 6 });
+          const crc = zlib.crc32(raw) >>> 0;
+          const nameBuf = Buffer.from(rel, 'utf8');
+
+          const lfh = Buffer.allocUnsafe(30);
+          lfh.writeUInt32LE(0x04034b50, 0);
+          lfh.writeUInt16LE(20, 4);
+          lfh.writeUInt16LE(0x0800, 6);
+          lfh.writeUInt16LE(8, 8);
+          lfh.writeUInt16LE(0, 10);
+          lfh.writeUInt16LE(0, 12);
+          lfh.writeUInt32LE(crc, 14);
+          lfh.writeUInt32LE(compressed.length, 18);
+          lfh.writeUInt32LE(raw.length, 22);
+          lfh.writeUInt16LE(nameBuf.length, 26);
+          lfh.writeUInt16LE(0, 28);
+
+          entries.push({ nameBuf, crc, rawSize: raw.length, compressed, offset });
+          chunks.push(lfh, nameBuf, compressed);
+          offset += lfh.length + nameBuf.length + compressed.length;
+        }
+      };
+
+      walk(__dirname);
+
+      const cdChunks: Buffer[] = [];
+      let cdSize = 0;
+      for (const e of entries) {
+        const cdfh = Buffer.allocUnsafe(46);
+        cdfh.writeUInt32LE(0x02014b50, 0);
+        cdfh.writeUInt16LE(20, 4);
+        cdfh.writeUInt16LE(20, 6);
+        cdfh.writeUInt16LE(0x0800, 8);
+        cdfh.writeUInt16LE(8, 10);
+        cdfh.writeUInt16LE(0, 12);
+        cdfh.writeUInt16LE(0, 14);
+        cdfh.writeUInt32LE(e.crc, 16);
+        cdfh.writeUInt32LE(e.compressed.length, 20);
+        cdfh.writeUInt32LE(e.rawSize, 24);
+        cdfh.writeUInt16LE(e.nameBuf.length, 28);
+        cdfh.writeUInt16LE(0, 30);
+        cdfh.writeUInt16LE(0, 32);
+        cdfh.writeUInt16LE(0, 34);
+        cdfh.writeUInt16LE(0, 36);
+        cdfh.writeUInt32LE(0, 38);
+        cdfh.writeUInt32LE(e.offset, 42);
+        cdChunks.push(cdfh, e.nameBuf);
+        cdSize += cdfh.length + e.nameBuf.length;
+      }
+
+      const eocd = Buffer.allocUnsafe(22);
+      eocd.writeUInt32LE(0x06054b50, 0);
+      eocd.writeUInt16LE(0, 4);
+      eocd.writeUInt16LE(0, 6);
+      eocd.writeUInt16LE(entries.length, 8);
+      eocd.writeUInt16LE(entries.length, 10);
+      eocd.writeUInt32LE(cdSize, 12);
+      eocd.writeUInt32LE(offset, 16);
+      eocd.writeUInt16LE(0, 20);
+
+      const tmpPath = `${zipArchivePath}.tmp`;
+      fs.writeFileSync(tmpPath, Buffer.concat([...chunks, ...cdChunks, eocd]));
+      fs.renameSync(tmpPath, zipArchivePath);
+      return zipArchivePath;
+    })().finally(() => {
+      zipBuildPromise = null;
     });
+
     return zipBuildPromise;
   };
 
@@ -1007,6 +1076,10 @@ async function startServer() {
     clearInterval(heartbeatId);
   });
 
+  wss.on('error', (err) => {
+    console.error('[WebSocketServer Error]', err);
+  });
+
   const isProd = process.env.NODE_ENV === 'production' && fs.existsSync(path.resolve(__dirname, 'dist'));
   if (isProd) {
     const distDir = path.resolve(__dirname, 'dist');
@@ -1015,6 +1088,7 @@ async function startServer() {
       res.sendFile(path.join(distDir, 'index.html'));
     });
   } else {
+    const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: {
         middlewareMode: true,

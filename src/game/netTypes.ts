@@ -1,4 +1,4 @@
-import { BattleResult, Difficulty, PlayerInventory, StageId, WeaponId } from './types';
+import type { BattleResult, Difficulty, PlayerInventory, StageId, WeaponId } from './types';
 
 export type NetRole = 'host' | 'guest';
 export type NetPhase = 'lobby' | 'overworld' | 'battle' | 'result';

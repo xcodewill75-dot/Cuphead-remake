@@ -1,4 +1,4 @@
-import { Difficulty, StageId, WeaponId } from './types';
+import type { Difficulty, StageId, WeaponId } from './types';
 
 export type AiCommand =
   | 'MOVE_LEFT'
