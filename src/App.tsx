@@ -106,18 +106,27 @@ export default function App() {
     else arcadeAudio.setTrack(battleStage.stageId);
   }, [screen, battleStage.stageId]);
 
-  // Unlock iOS Web Audio on first user interaction
+  // Unlock & keep retrying audio on PC/iOS whenever the browser paused autoplay
   useEffect(() => {
-    const unlock = () => {
-      arcadeAudio.unlock();
-      window.removeEventListener('pointerdown', unlock);
-      window.removeEventListener('keydown', unlock);
+    const wakeAudio = () => {
+      arcadeAudio.ensurePlaying();
     };
-    window.addEventListener('pointerdown', unlock, { passive: true });
-    window.addEventListener('keydown', unlock);
+    window.addEventListener('pointerdown', wakeAudio, { passive: true });
+    window.addEventListener('click', wakeAudio, { passive: true });
+    window.addEventListener('touchstart', wakeAudio, { passive: true });
+    window.addEventListener('keydown', wakeAudio);
+    const gpAudioCheck = window.setInterval(() => {
+      if (gamepadReader.isAnyConnected()) {
+        const gp = gamepadReader.poll();
+        if (gp.anyButtonPressed) arcadeAudio.ensurePlaying();
+      }
+    }, 150);
     return () => {
-      window.removeEventListener('pointerdown', unlock);
-      window.removeEventListener('keydown', unlock);
+      window.removeEventListener('pointerdown', wakeAudio);
+      window.removeEventListener('click', wakeAudio);
+      window.removeEventListener('touchstart', wakeAudio);
+      window.removeEventListener('keydown', wakeAudio);
+      window.clearInterval(gpAudioCheck);
     };
   }, []);
 

@@ -76,11 +76,37 @@ class ArcadeAudio {
     if (!el) {
       el = new Audio(url);
       el.loop = true;
+      el.muted = false;
       el.preload = 'auto';
       el.setAttribute('playsinline', 'true');
+      el.addEventListener('canplay', () => {
+        if (this.unlocked && this.activeUrl === url && this.shouldPlayMusic() && el!.paused) {
+          this.tryPlayMusicEl(el!);
+        }
+      });
       this.musicCache.set(url, el);
     }
     return el;
+  }
+
+  private shouldPlayMusic(): boolean {
+    return (
+      this.currentTrack !== 'none' &&
+      this.settings.musicEnabled &&
+      !this.musicPaused &&
+      !this.musicDucked
+    );
+  }
+
+  private tryPlayMusicEl(el: HTMLAudioElement): void {
+    el.muted = false;
+    el.volume = this.computeMusicVolume();
+    const p = el.play();
+    if (p && typeof p.catch === 'function') {
+      p.catch(() => {
+        // Browser may still block until next trusted gesture; ensurePlaying() retries on input
+      });
+    }
   }
 
   private getKnockoutEl(): HTMLAudioElement {
@@ -123,6 +149,28 @@ class ArcadeAudio {
       this.syncMusicState();
     } catch {
       // Ignore audio errors on restricted devices
+    }
+  }
+
+  public ensurePlaying(): void {
+    if (!this.unlocked) {
+      this.unlock();
+      return;
+    }
+    if (this.ctx && this.ctx.state === 'suspended') {
+      void this.ctx.resume().catch(() => {});
+    }
+    if (!this.shouldPlayMusic() || !this.activeUrl) return;
+    const el = this.getMusicEl(this.activeUrl);
+    if (el.error) {
+      this.musicCache.delete(this.activeUrl);
+      const fresh = this.getMusicEl(this.activeUrl);
+      fresh.load();
+      this.tryPlayMusicEl(fresh);
+      return;
+    }
+    if (el.paused) {
+      this.tryPlayMusicEl(el);
     }
   }
 
@@ -299,9 +347,7 @@ class ArcadeAudio {
     }
 
     if (this.unlocked && el.paused) {
-      void el.play().catch(() => {
-        // Ignore autoplay rejection until next user gesture
-      });
+      this.tryPlayMusicEl(el);
     }
   }
 

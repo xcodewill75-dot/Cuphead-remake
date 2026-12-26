@@ -190,10 +190,22 @@ export const OverworldView: React.FC<OverworldViewProps> = ({
           if (gp.backPressed) {
             setSelectedBossId(null);
             setEquipOpen(false);
-          } else if (modalOpenRef.current.boss && selectedBossIdRef.current && gp.confirmPressed) {
-            const id = selectedBossIdRef.current;
-            setSelectedBossId(null);
-            onStartBoss(id, difficultyRef.current);
+          } else if (modalOpenRef.current.boss && selectedBossIdRef.current) {
+            if (gp.leftPressed || gp.rightPressed) {
+              const unlocked = isExpertUnlocked(saveRef.current, selectedBossIdRef.current);
+              const order: Difficulty[] = unlocked
+                ? ['simple', 'regular', 'expert']
+                : ['simple', 'regular'];
+              const curIdx = Math.max(0, order.indexOf(difficultyRef.current));
+              const nextIdx = gp.rightPressed
+                ? (curIdx + 1) % order.length
+                : (curIdx + order.length - 1) % order.length;
+              setDifficulty(order[nextIdx]);
+            } else if (gp.confirmPressed) {
+              const id = selectedBossIdRef.current;
+              setSelectedBossId(null);
+              onStartBoss(id, difficultyRef.current);
+            }
           }
         } else {
           if (Math.abs(gp.moveX) > 0.08 || Math.abs(gp.moveY) > 0.08) {

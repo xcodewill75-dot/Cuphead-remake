@@ -22,6 +22,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
 }) => {
   const [stage, setStage] = useState<MenuStage>('intro');
   const [menuIndex, setMenuIndex] = useState(0);
+  const [slotIndex, setSlotIndex] = useState(0);
   const [confirmDelete, setConfirmDelete] = useState<SaveSlotId | null>(null);
   const [slotsRefresh, setSlotsRefresh] = useState(0);
 
@@ -61,8 +62,21 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
           else if (menuIndex === 1) onOpenSettings();
           else handleExit();
         }
-      } else if (stage === 'slots' && e.code === 'Escape') {
-        setStage('menu');
+      } else if (stage === 'slots') {
+        if (e.code === 'Escape') {
+          setConfirmDelete(null);
+          setStage('menu');
+        } else if (e.code === 'ArrowUp' || e.code === 'KeyW') {
+          e.preventDefault();
+          setSlotIndex((i) => (i + 2) % 3);
+        } else if (e.code === 'ArrowDown' || e.code === 'KeyS') {
+          e.preventDefault();
+          setSlotIndex((i) => (i + 1) % 3);
+        } else if (e.code === 'Enter' || e.code === 'Space') {
+          e.preventDefault();
+          const chosen = slotSummaries[slotIndex];
+          if (chosen) onSelectSlot(chosen.id, chosen.data);
+        }
       }
     };
     window.addEventListener('keydown', onKey);
@@ -87,8 +101,21 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
             else if (menuIndex === 1) onOpenSettings();
             else handleExit();
           }
-        } else if (stage === 'slots' && gp.backPressed) {
-          setStage('menu');
+        } else if (stage === 'slots') {
+          if (gp.backPressed) {
+            setConfirmDelete(null);
+            setStage('menu');
+          } else if (gp.upPressed || gp.leftPressed) {
+            setSlotIndex((i) => (i + 2) % 3);
+          } else if (gp.downPressed || gp.rightPressed) {
+            setSlotIndex((i) => (i + 1) % 3);
+          } else if (gp.confirmPressed) {
+            const chosen = slotSummaries[slotIndex];
+            if (chosen) {
+              onUnlockAudio();
+              onSelectSlot(chosen.id, chosen.data);
+            }
+          }
         }
       }
       raf = requestAnimationFrame(loop);
@@ -625,10 +652,15 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
             </div>
 
             <div className="flex flex-col gap-3">
-              {slotSummaries.map((slot) => (
+              {slotSummaries.map((slot, idx) => (
                 <div
                   key={slot.id}
-                  className="flex items-center gap-2 rounded-xl border border-white/15 bg-[#3e444e]/90 p-1.5 transition hover:border-[#facc15]/80 hover:bg-[#49505c]"
+                  onMouseEnter={() => setSlotIndex(idx)}
+                  className={`flex items-center gap-2 rounded-xl border p-1.5 transition ${
+                    slotIndex === idx
+                      ? 'border-[#facc15] bg-[#49505c] shadow-[0_0_16px_rgba(250,204,21,0.3)]'
+                      : 'border-white/15 bg-[#3e444e]/90 hover:border-[#facc15]/80 hover:bg-[#49505c]'
+                  }`}
                 >
                   <button
                     type="button"

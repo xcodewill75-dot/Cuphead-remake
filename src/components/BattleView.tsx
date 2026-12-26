@@ -229,28 +229,51 @@ export const BattleView: React.FC<BattleViewProps> = ({
     window.addEventListener('keyup', onKeyUp);
 
     // Continuous Gamepad polling loop (original Cuphead button layout!)
+    const pausedStateRef = { current: false };
+    const resultStateRef = { current: false };
     let gpRaf = 0;
     const pollGp = () => {
       const gp = gamepadReader.poll();
       if (gp.connected) {
-        if (gp.pausePressed) {
+        if (resultStateRef.current) {
+          if (gp.confirmPressed) {
+            onRetry();
+            return;
+          }
+          if (gp.backPressed) {
+            onBackToMap();
+            return;
+          }
+        } else if (gp.pausePressed) {
           setPaused((prev) => {
             const next = !prev;
+            pausedStateRef.current = next;
             engine.setPaused(next);
             arcadeAudio.setMusicPaused(next);
             return next;
           });
+        } else if (pausedStateRef.current) {
+          if (gp.backPressed || gp.confirmPressed) {
+            pausedStateRef.current = false;
+            setPaused(false);
+            engine.setPaused(false);
+            arcadeAudio.setMusicPaused(false);
+          } else if (gp.swapPressed) {
+            onBackToMap();
+            return;
+          }
+        } else {
+          gpRef.current.x = gp.moveX;
+          gpRef.current.y = gp.moveY;
+          gpRef.current.jumpHeld = gp.jumpHeld;
+          gpRef.current.shootHeld = gp.shootHeld;
+          gpRef.current.duckHeld = gp.duckHeld;
+          if (gp.jumpPressed) edgesRef.current.jump = true;
+          if (gp.dashPressed) edgesRef.current.dash = true;
+          if (gp.exPressed) edgesRef.current.ex = true;
+          if (gp.swapPressed) edgesRef.current.swap = true;
+          pushInput();
         }
-        gpRef.current.x = gp.moveX;
-        gpRef.current.y = gp.moveY;
-        gpRef.current.jumpHeld = gp.jumpHeld;
-        gpRef.current.shootHeld = gp.shootHeld;
-        gpRef.current.duckHeld = gp.duckHeld;
-        if (gp.jumpPressed) edgesRef.current.jump = true;
-        if (gp.dashPressed) edgesRef.current.dash = true;
-        if (gp.exPressed) edgesRef.current.ex = true;
-        if (gp.swapPressed) edgesRef.current.swap = true;
-        pushInput();
       } else if (
         gpRef.current.x !== 0 ||
         gpRef.current.y !== 0 ||
@@ -263,10 +286,18 @@ export const BattleView: React.FC<BattleViewProps> = ({
       }
       gpRaf = requestAnimationFrame(pollGp);
     };
+    // Keep refs aligned with React overlay state
+    const syncOverlay = window.setInterval(() => {
+      const pauseEl = document.querySelector('[data-battle-overlay="pause"]');
+      const resultEl = document.querySelector('[data-battle-overlay="result"]');
+      pausedStateRef.current = Boolean(pauseEl);
+      resultStateRef.current = Boolean(resultEl);
+    }, 100);
     gpRaf = requestAnimationFrame(pollGp);
 
     return () => {
       cancelAnimationFrame(gpRaf);
+      window.clearInterval(syncOverlay);
       window.removeEventListener('resize', onResize);
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
@@ -528,7 +559,10 @@ export const BattleView: React.FC<BattleViewProps> = ({
 
       {/* Pause Overlay */}
       {paused && !result && (
-        <div className="fixed inset-0 z-40 flex items-center justify-center bg-[#0e1525]/65 p-4 backdrop-blur-sm">
+        <div
+          data-battle-overlay="pause"
+          className="fixed inset-0 z-40 flex items-center justify-center bg-[#0e1525]/65 p-4 backdrop-blur-sm"
+        >
           <div className="ink-panel animate-pop-in w-full max-w-sm rounded-3xl bg-white p-6 text-center space-y-4">
             <h2 className="font-display text-2xl font-black text-[#0e1117]">Пауза</h2>
             <div className="flex flex-col gap-2.5">
@@ -571,7 +605,10 @@ export const BattleView: React.FC<BattleViewProps> = ({
 
       {/* Victory / Defeat Result Summary */}
       {result && (
-        <div className="fixed inset-0 z-40 flex items-center justify-center bg-[#0e1525]/72 p-3 sm:p-4 backdrop-blur-sm">
+        <div
+          data-battle-overlay="result"
+          className="fixed inset-0 z-40 flex items-center justify-center bg-[#0e1525]/72 p-3 sm:p-4 backdrop-blur-sm"
+        >
           <div className="ink-panel animate-pop-in max-h-[92dvh] w-full max-w-md overflow-y-auto rounded-3xl bg-white p-4 sm:p-6 text-center space-y-3 sm:space-y-4">
             <div className="flex flex-col items-center gap-1.5 sm:gap-2">
               <div

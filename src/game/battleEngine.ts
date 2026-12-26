@@ -226,6 +226,13 @@ export class BattleEngine {
   private dragonTongueActive = false;
   private dragonRobotTimer = 1.6;
   private dragonFlamerCd = 4.2;
+  // Dramatic boss phase transition FX
+  private phaseTransTimer = 0;
+  private phaseTransMax = 1.15;
+  private phaseTransColor = '#facc15';
+  private phaseTransOriginX = 960;
+  private phaseTransOriginY = 360;
+  private phaseTransFlash = 0;
 
   // Tutorial state
   private tutorialStep = 0;
@@ -1338,64 +1345,92 @@ export class BattleEngine {
 
     if (targetPhase > this.bossPhase) {
       this.bossPhase = targetPhase;
-      this.shakeMag = 14;
-      this.hitstop = 0.08;
-      this.bossAttackTimer = this.opts.stageId === 'veggie_gang' ? 1.15 : 1.0;
-      this.spawnRing(this.bx, this.by, this.bossDef.primaryColor);
-      this.spawnBurst(this.bx, this.by, 24, this.bossDef.secondaryColor);
+      this.shakeMag = 18;
+      this.hitstop = 0.14;
+      this.bossAttackTimer = this.opts.stageId === 'veggie_gang' ? 1.45 : 1.55;
+      // Start dramatic Cuphead-style phase transition FX!
+      this.phaseTransMax = 1.15;
+      this.phaseTransTimer = 1.15;
+      this.phaseTransFlash = 0.9;
+      this.phaseTransOriginX = this.bx;
+      this.phaseTransOriginY = this.by;
+      this.phaseTransColor =
+        targetPhase >= 3 ? '#ef4444' : this.bossDef.primaryColor || '#facc15';
+      // Clear unfair overlapping bullets so player admires the transform safely
+      this.enemyBullets = [];
+      this.spawnRing(this.bx, this.by, '#ffffff');
+      this.spawnRing(this.bx, this.by, this.phaseTransColor);
+      this.spawnSmokePuff(this.bx, this.by, 18);
+      this.spawnBurst(this.bx, this.by, 34, this.bossDef.secondaryColor);
+      this.spawnBurst(this.bx, this.by, 20, '#facc15');
       arcadeAudio.bossPhase();
       if (this.opts.stageId === 'veggie_gang') {
-        // Clear previous vegetable projectiles & relocate smoothly!
-        this.enemyBullets = [];
-        this.veggieTransitionGrace = 1.6;
+        this.veggieTransitionGrace = 1.9;
         if (targetPhase === 2) {
           this.bBaseX = 640;
           this.bBaseY = GROUND_Y - 126;
           this.bx = 640;
           this.by = GROUND_Y - 126;
+          this.phaseTransOriginX = 640;
+          this.phaseTransOriginY = GROUND_Y - 126;
           this.onionCrying = true;
-          this.setBanner('ФАЗА 2: ЛУК!', 1.25);
-          // Gently shove player out of center if standing right on Onion sprout!
+          this.setBanner('ФАЗА 2: ПЛАЧУЩИЙ ЛУК!', 1.55);
           if (Math.abs(this.px - 640) < 130) {
             this.px = this.px < 640 ? 440 : 840;
           }
-          this.spawnSmokePuff(640, GROUND_Y - 10, 12);
+          this.spawnSmokePuff(640, GROUND_Y - 10, 16);
         } else if (targetPhase === 3) {
           this.bBaseX = 640;
           this.bBaseY = GROUND_Y - 190;
           this.bx = 640;
           this.by = GROUND_Y - 190;
+          this.phaseTransOriginX = 640;
+          this.phaseTransOriginY = GROUND_Y - 190;
           this.onionCrying = false;
           this.carrotMode = 'homing';
           this.carrotEyeWaiting = false;
           this.carrotBeamsLeft = 0;
-          this.setBanner('ФАЗА 3: МОРКОВКА!', 1.35);
-          this.spawnSmokePuff(640, GROUND_Y - 12, 14);
+          this.setBanner('ФАЗА 3: МОРКОВКА!', 1.65);
+          this.spawnSmokePuff(640, GROUND_Y - 12, 18);
         }
       } else if (this.opts.stageId === 'metal_dragon') {
-        this.enemyBullets = [];
         if (targetPhase === 2) {
-          // Fly away into background, then appear on the LEFT side and roll out tongue bridge!
           this.dragonFlyBgTimer = 2.1;
           this.dragonTongueActive = false;
-          this.dragonRobotTimer = 2.6;
-          this.bossAttackTimer = 2.4;
-          this.setBanner('ФАЗА 2: ОГНЕННЫЙ ЯЗЫК!', 1.6);
+          this.dragonRobotTimer = 2.8;
+          this.bossAttackTimer = 2.6;
+          this.setBanner('ФАЗА 2: ОГНЕННЫЙ ЯЗЫК!', 1.8);
         } else if (targetPhase === 3) {
-          // Return to right side as 3-Headed Mechanical Hydra!
           this.dragonTongueActive = false;
           this.dragonFlyBgTimer = 0;
           this.bBaseX = 995;
           this.bBaseY = 340;
           this.bx = 995;
           this.by = 340;
-          this.dragonFlamerCd = this.opts.difficulty === 'expert' ? 2.8 : 3.8;
-          this.bossAttackTimer = 1.1;
-          this.setBanner('ФАЗА 3: ТРИ ГОЛОВЫ!', 1.5);
+          this.phaseTransOriginX = 995;
+          this.phaseTransOriginY = 340;
+          this.dragonFlamerCd = this.opts.difficulty === 'expert' ? 3.2 : 4.2;
+          this.bossAttackTimer = 1.45;
+          this.setBanner('ФАЗА 3: ТРИ ГОЛОВЫ!', 1.75);
         }
+      } else if (this.opts.stageId === 'sky_baron') {
+        this.setBanner(
+          targetPhase === 2 ? 'ФАЗА 2: ДИРИЖАБЛЬ!' : 'ФАЗА 3: РЕАКТИВНЫЙ МЕХ!',
+          1.55
+        );
       } else {
-        this.setBanner(`ФАЗА ${this.bossPhase}!`, 1.1);
+        this.setBanner(
+          targetPhase >= 3 ? `ФАЗА ${this.bossPhase}: ФИНАЛ!` : `ФАЗА ${this.bossPhase}: ЯРОСТЬ!`,
+          1.45
+        );
       }
+    }
+
+    if (this.phaseTransTimer > 0) {
+      this.phaseTransTimer = Math.max(0, this.phaseTransTimer - dt);
+    }
+    if (this.phaseTransFlash > 0) {
+      this.phaseTransFlash = Math.max(0, this.phaseTransFlash - dt * 2.2);
     }
 
     if (this.veggieTransitionGrace > 0) this.veggieTransitionGrace -= dt;
@@ -3054,6 +3089,45 @@ export class BattleEngine {
     this.drawEnemyBullets(ctx);
     this.drawParticles(ctx);
 
+    // Dramatic comic-book phase transition rays, shockwave rings & screen flash!
+    if (this.phaseTransTimer > 0) {
+      const p = 1 - this.phaseTransTimer / Math.max(0.01, this.phaseTransMax);
+      const fade = Math.max(0, 1 - p);
+      ctx.save();
+      ctx.translate(this.phaseTransOriginX, this.phaseTransOriginY);
+      // Spinning radiant sunburst rays behind burst
+      ctx.rotate(this.elapsed * 3.2);
+      ctx.fillStyle = this.phaseTransColor;
+      ctx.globalAlpha = fade * 0.45;
+      const rayCount = 12;
+      for (let i = 0; i < rayCount; i++) {
+        const a = (i / rayCount) * Math.PI * 2;
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.lineTo(Math.cos(a - 0.11) * (240 + p * 680), Math.sin(a - 0.11) * (240 + p * 680));
+        ctx.lineTo(Math.cos(a + 0.11) * (240 + p * 680), Math.sin(a + 0.11) * (240 + p * 680));
+        ctx.closePath();
+        ctx.fill();
+      }
+      // Double expanding shockwave rings
+      ctx.globalAlpha = fade * 0.92;
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = Math.max(2, 16 * fade);
+      ctx.beginPath();
+      ctx.arc(0, 0, 50 + p * 460, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.strokeStyle = this.phaseTransColor;
+      ctx.lineWidth = Math.max(2, 10 * fade);
+      ctx.beginPath();
+      ctx.arc(0, 0, 20 + Math.max(0, p - 0.12) * 380, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+    if (this.phaseTransFlash > 0) {
+      ctx.fillStyle = `rgba(255, 250, 225, ${Math.min(0.68, this.phaseTransFlash * 0.68)})`;
+      ctx.fillRect(-1600, -1000, ARENA_W + 3200, ARENA_H + 2000);
+    }
+
     ctx.restore();
   }
 
@@ -4314,6 +4388,12 @@ export class BattleEngine {
 
     ctx.save();
     ctx.translate(this.bx, this.by + (isKo ? koProg * 36 : 0));
+    // Punchy squash-and-stretch morph bounce during phase transition!
+    if (!isKo && this.phaseTransTimer > 0) {
+      const tp = this.phaseTransTimer / Math.max(0.01, this.phaseTransMax);
+      const bounce = Math.sin(tp * Math.PI * 5) * tp * 0.24;
+      ctx.scale(1 + bounce, 1 - bounce * 0.8);
+    }
     if (isKo) {
       // Slumped exhausted wobble & heavy panting
       const sway = Math.sin(this.bossAnim * 9) * 0.065;
