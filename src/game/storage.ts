@@ -80,6 +80,7 @@ export function createDefaultSave(): SaveData {
       graphics: 'high',
       touchMode: 'auto',
       autoFire: true,
+      aiCompanionEnabled: false,
     },
     currentIsland: 1,
     playerMapPos: { x: 0.14, y: 0.56 },
@@ -210,6 +211,7 @@ function normalizeSave(raw: Partial<SaveData> | null | undefined): SaveData {
           ? raw.settings.touchMode
           : base.settings.touchMode,
       autoFire: raw.settings?.autoFire ?? base.settings.autoFire,
+      aiCompanionEnabled: Boolean(raw.settings?.aiCompanionEnabled),
     },
     currentIsland: raw.currentIsland === 2 && isIsland2Unlocked({ ...base, bosses }) ? 2 : 1,
     playerMapPos: {

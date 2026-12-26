@@ -1,3 +1,4 @@
+import crypto from 'crypto';
 import express from 'express';
 import fs from 'fs';
 import http from 'http';
@@ -5,6 +6,13 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import { createServer as createViteServer } from 'vite';
 import { WebSocket, WebSocketServer } from 'ws';
+import {
+  ALLOWED_AI_COMMANDS,
+  AiCommand,
+  AiCommandPayload,
+  AiCompanionGameState,
+  AiGameToServerMsg,
+} from './src/game/aiTypes.ts';
 import type {
   ClientToServerMsg,
   NetBattleSnapshot,
@@ -57,10 +65,180 @@ interface SocketMeta {
   roomCode: string | null;
   role: NetRole | null;
   isAlive: boolean;
+  aiGameSessionId?: string | null;
+  aiAgent?: boolean;
 }
 
 const rooms = new Map<string, Room>();
 const socketMeta = new WeakMap<WebSocket, SocketMeta>();
+
+// AI Companion server-only secrets & WebSocket session tracking (never exposed to HTML/client)
+const AI_COMPANION_API_KEY = (process.env.AI_COMPANION_API_KEY || '').trim();
+const AI_COMPANION_WS_URL = (process.env.AI_COMPANION_WS_URL || '').trim();
+
+interface AiGameSession {
+  sessionId: string;
+  ws: WebSocket;
+  lastState: AiCompanionGameState | null;
+  lastExternalCmdTs: number;
+}
+
+const aiGameSessions = new Map<string, AiGameSession>();
+const aiExternalAgents = new Map<WebSocket, { name: string; sessionId?: string }>();
+let upstreamAiWs: WebSocket | null = null;
+let upstreamAiConnected = false;
+
+function verifyAiApiKey(candidate: unknown): boolean {
+  if (!AI_COMPANION_API_KEY) return true;
+  if (typeof candidate !== 'string' || !candidate) return false;
+  const h1 = crypto.createHash('sha256').update(AI_COMPANION_API_KEY).digest();
+  const h2 = crypto.createHash('sha256').update(candidate.trim()).digest();
+  return crypto.timingSafeEqual(h1, h2);
+}
+
+function sanitizeAiCommands(payload: AiCommandPayload): AiCommand[] {
+  const out: AiCommand[] = [];
+  if (Array.isArray(payload.commands)) {
+    for (const c of payload.commands) {
+      if (ALLOWED_AI_COMMANDS.has(c) && !out.includes(c)) out.push(c);
+    }
+  }
+  if (payload.command && ALLOWED_AI_COMMANDS.has(payload.command) && !out.includes(payload.command)) {
+    out.push(payload.command);
+  }
+  return out;
+}
+
+/**
+ * Built-in server tactical brain used when no external Node.js AI agent is connected yet.
+ * Still runs completely over WebSocket (receives ai:state -> returns ai:command).
+ */
+function computeServerAiDecision(state: AiCompanionGameState): AiCommandPayload {
+  const comp = state.companion;
+  const p1 = state.player;
+  const boss = state.boss;
+  const cmds: AiCommand[] = [];
+  let aimY = 0;
+
+  if (comp.isGhost || comp.hp <= 0 || boss.isDead) {
+    return { type: 'ai:command', commands: ['IDLE'], durationMs: 120, source: 'server' };
+  }
+
+  // 1. Urgent hazard check (incoming enemy bullets / warnings)
+  let urgentThreat: AiCompanionGameState['attacks'][number] | null = null;
+  let bestScore = Infinity;
+  for (const a of state.attacks) {
+    const dx = a.x - comp.x;
+    const dy = a.y - (comp.y - 32);
+    const dist = Math.hypot(dx, dy);
+    if (dist < 240 && dist < bestScore) {
+      bestScore = dist;
+      urgentThreat = a;
+    }
+  }
+
+  // 2. Priority revive if Player 1 died and became a floating pink ghost
+  if (p1.isGhost) {
+    const dx = p1.ghostX - comp.x;
+    const dy = p1.ghostY - (comp.y - 32);
+    if (dx < -28) cmds.push('MOVE_LEFT');
+    else if (dx > 28) cmds.push('MOVE_RIGHT');
+    if (dy < -36 && (comp.onGround || Math.abs(dx) < 85)) {
+      cmds.push('JUMP');
+    }
+    return {
+      type: 'ai:command',
+      commands: cmds.length > 0 ? cmds : ['JUMP'],
+      durationMs: 180,
+      source: 'server',
+      reason: 'revive_player',
+    };
+  }
+
+  // 3. Plane mode (Sky Baron aerial stage)
+  if (state.arena.isPlane) {
+    if (urgentThreat) {
+      const dy = urgentThreat.y - comp.y;
+      aimY = dy > 0 ? -0.9 : 0.9;
+      if (Math.abs(dy) < 52 && Math.abs(urgentThreat.x - comp.x) < 130 && comp.dashReady) {
+        cmds.push('DASH');
+      }
+      cmds.push(comp.x > 340 ? 'MOVE_LEFT' : 'MOVE_RIGHT');
+    } else {
+      const targetY = Math.max(110, Math.min(state.arena.height - 120, boss.y + Math.sin(state.timestamp / 700) * 110));
+      aimY = targetY > comp.y + 24 ? 0.85 : targetY < comp.y - 24 ? -0.85 : 0;
+      if (comp.x < 170) cmds.push('MOVE_RIGHT');
+      else if (comp.x > 380) cmds.push('MOVE_LEFT');
+    }
+    cmds.push('SHOOT');
+    return { type: 'ai:command', commands: cmds, aimY, durationMs: 150, source: 'server' };
+  }
+
+  // 4. Ground & platform boss combat
+  if (urgentThreat) {
+    const dx = urgentThreat.x - comp.x;
+    const dy = urgentThreat.y - (comp.y - 32);
+    if (urgentThreat.parryable && Math.hypot(dx, dy) < 150) {
+      cmds.push(dx < -20 ? 'MOVE_LEFT' : dx > 20 ? 'MOVE_RIGHT' : 'IDLE');
+      cmds.push('JUMP');
+    } else if (Math.abs(dx) < 135 && Math.abs(dy) < 75) {
+      if (comp.dashReady && Math.abs(dx) < 92) {
+        cmds.push(dx > 0 ? 'MOVE_LEFT' : 'MOVE_RIGHT');
+        cmds.push('DASH');
+      } else if (comp.onGround && urgentThreat.y > comp.y - 110) {
+        cmds.push('JUMP');
+        cmds.push(dx > 0 ? 'MOVE_LEFT' : 'MOVE_RIGHT');
+      } else {
+        cmds.push(comp.x > 360 ? 'MOVE_LEFT' : 'MOVE_RIGHT');
+      }
+    }
+  }
+
+  // Stay off lava / tongue hazards if any obstacles threaten feet
+  for (const obs of state.obstacles) {
+    const inX = comp.x >= obs.x - 16 && comp.x <= obs.x + obs.w + 16;
+    if (inX && Math.abs(comp.y - obs.y) < 90) {
+      if (!cmds.includes('JUMP')) cmds.push('JUMP');
+      if (!cmds.includes('MOVE_LEFT') && !cmds.includes('MOVE_RIGHT')) {
+        cmds.push(comp.x > state.arena.width * 0.45 ? 'MOVE_LEFT' : 'MOVE_RIGHT');
+      }
+    }
+  }
+
+  // Maintain optimal mid-range combat distance from Boss (keep safe spacing to the left of Boss)
+  if (!cmds.includes('MOVE_LEFT') && !cmds.includes('MOVE_RIGHT')) {
+    const desiredX = Math.max(150, Math.min(boss.x - 320, state.arena.width * 0.56));
+    if (comp.x < desiredX - 75) cmds.push('MOVE_RIGHT');
+    else if (comp.x > desiredX + 75) cmds.push('MOVE_LEFT');
+  }
+
+  // Hop up to a nearby platform if Metal Dragon lava floor or boss high up
+  if (comp.onGround && boss.y < comp.y - 140 && !cmds.includes('JUMP')) {
+    const higherPlat = state.platforms.find(
+      (pl) => pl.y < comp.y - 30 && pl.y > comp.y - 190 && Math.abs(pl.x + pl.w * 0.5 - comp.x) < 170
+    );
+    if (higherPlat && Math.random() < 0.35) {
+      cmds.push('JUMP');
+    }
+  }
+
+  // Aim vertically toward boss center if boss is elevated
+  const bossDy = boss.y - (comp.y - 36);
+  const bossDx = Math.max(60, Math.abs(boss.x - comp.x));
+  if (bossDy < -bossDx * 0.45) aimY = -0.85;
+  else if (bossDy > bossDx * 0.45) aimY = 0.7;
+
+  cmds.push('SHOOT');
+  if (cmds.length === 0) cmds.push('IDLE');
+
+  return {
+    type: 'ai:command',
+    commands: cmds,
+    aimY,
+    durationMs: 160,
+    source: 'server',
+  };
+}
 
 function randomCode(len = 4): string {
   let out = '';
@@ -230,6 +408,16 @@ async function startServer() {
     res.json({ ok: true, rooms: rooms.size });
   });
 
+  app.get('/api/ai/status', (_req, res) => {
+    res.json({
+      ok: true,
+      upstreamConfigured: Boolean(AI_COMPANION_WS_URL),
+      upstreamConnected: upstreamAiConnected,
+      externalAgents: aiExternalAgents.size,
+      activeSessions: aiGameSessions.size,
+    });
+  });
+
   app.get('/api/rooms/:code', (req, res) => {
     const code = String(req.params.code || '').toUpperCase().trim();
     const room = rooms.get(code);
@@ -247,6 +435,85 @@ async function startServer() {
 
   const server = http.createServer(app);
   const wss = new WebSocketServer({ noServer: true });
+
+  const forwardAiCommandToSession = (rawPayload: AiCommandPayload) => {
+    const commands = sanitizeAiCommands(rawPayload);
+    if (commands.length === 0) return;
+
+    let target: AiGameSession | undefined;
+    if (rawPayload.sessionId && aiGameSessions.has(rawPayload.sessionId)) {
+      target = aiGameSessions.get(rawPayload.sessionId);
+    } else {
+      target = aiGameSessions.values().next().value;
+    }
+    if (!target || target.ws.readyState !== WebSocket.OPEN) return;
+
+    target.lastExternalCmdTs = Date.now();
+    try {
+      target.ws.send(
+        JSON.stringify({
+          type: 'ai:command',
+          sessionId: target.sessionId,
+          commands,
+          aimY: typeof rawPayload.aimY === 'number' ? rawPayload.aimY : undefined,
+          durationMs: typeof rawPayload.durationMs === 'number' ? rawPayload.durationMs : 220,
+          source: 'external',
+          reason: typeof rawPayload.reason === 'string' ? rawPayload.reason.slice(0, 80) : undefined,
+        })
+      );
+    } catch {
+      // ignore send error
+    }
+  };
+
+  // Optional upstream external Node.js AI server connector (API key stays strictly in server process.env!)
+  const connectUpstreamAi = () => {
+    if (!AI_COMPANION_WS_URL) return;
+    try {
+      const parsed = new URL(AI_COMPANION_WS_URL);
+      if (parsed.protocol !== 'ws:' && parsed.protocol !== 'wss:') return;
+      const headers: Record<string, string> = {};
+      if (AI_COMPANION_API_KEY) {
+        headers['authorization'] = `Bearer ${AI_COMPANION_API_KEY}`;
+        headers['x-api-key'] = AI_COMPANION_API_KEY;
+      }
+      const uws = new WebSocket(parsed.toString(), { headers });
+      upstreamAiWs = uws;
+
+      uws.on('open', () => {
+        upstreamAiConnected = true;
+        for (const sess of aiGameSessions.values()) {
+          if (sess.ws.readyState === WebSocket.OPEN) {
+            sess.ws.send(JSON.stringify({ type: 'ai:ready', sessionId: sess.sessionId, externalConnected: true }));
+          }
+        }
+      });
+
+      uws.on('message', (buf) => {
+        try {
+          const data = JSON.parse(buf.toString()) as AiCommandPayload;
+          if (data && data.type === 'ai:command') {
+            forwardAiCommandToSession(data);
+          }
+        } catch {
+          // ignore malformed external packet
+        }
+      });
+
+      uws.on('close', () => {
+        upstreamAiConnected = false;
+        if (upstreamAiWs === uws) upstreamAiWs = null;
+        setTimeout(connectUpstreamAi, 3000);
+      });
+
+      uws.on('error', () => {
+        upstreamAiConnected = false;
+      });
+    } catch {
+      // ignore invalid AI_COMPANION_WS_URL
+    }
+  };
+  connectUpstreamAi();
 
   server.on('upgrade', (req, socket, head) => {
     const pathname = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`).pathname;
@@ -267,13 +534,95 @@ async function startServer() {
     });
 
     ws.on('message', (rawBuf) => {
-      let msg: ClientToServerMsg;
+      let msg: ClientToServerMsg | AiGameToServerMsg;
       try {
-        msg = JSON.parse(rawBuf.toString()) as ClientToServerMsg;
+        msg = JSON.parse(rawBuf.toString()) as ClientToServerMsg | AiGameToServerMsg;
       } catch {
         return;
       }
       if (!msg || typeof msg !== 'object' || typeof msg.type !== 'string') return;
+
+      // ---- AI Companion WebSocket Protocol (separate from Multiplayer Rooms) ----
+      if (msg.type === 'ai:game_hello') {
+        const sessionId = String(msg.sessionId || '').trim().slice(0, 48);
+        if (!sessionId) return;
+        meta.aiGameSessionId = sessionId;
+        aiGameSessions.set(sessionId, {
+          sessionId,
+          ws,
+          lastState: null,
+          lastExternalCmdTs: 0,
+        });
+        const ext = upstreamAiConnected || aiExternalAgents.size > 0;
+        ws.send(JSON.stringify({ type: 'ai:ready', sessionId, externalConnected: ext }));
+        return;
+      }
+
+      if (msg.type === 'ai:bye') {
+        const sessionId = String(msg.sessionId || meta.aiGameSessionId || '');
+        if (sessionId) aiGameSessions.delete(sessionId);
+        meta.aiGameSessionId = null;
+        return;
+      }
+
+      if (msg.type === 'ai:agent_hello') {
+        if (!verifyAiApiKey(msg.apiKey)) {
+          ws.send(JSON.stringify({ type: 'ai:agent_ack', ok: false, error: 'Invalid API key' }));
+          ws.close();
+          return;
+        }
+        meta.aiAgent = true;
+        aiExternalAgents.set(ws, {
+          name: sanitizeName(msg.name, 'ExternalAI'),
+          sessionId: typeof msg.sessionId === 'string' ? msg.sessionId : undefined,
+        });
+        ws.send(JSON.stringify({ type: 'ai:agent_ack', ok: true }));
+        for (const sess of aiGameSessions.values()) {
+          if (sess.ws.readyState === WebSocket.OPEN) {
+            sess.ws.send(JSON.stringify({ type: 'ai:ready', sessionId: sess.sessionId, externalConnected: true }));
+          }
+          if (sess.lastState) {
+            ws.send(JSON.stringify({ type: 'ai:state', sessionId: sess.sessionId, state: sess.lastState }));
+          }
+        }
+        return;
+      }
+
+      if (msg.type === 'ai:command') {
+        if (!meta.aiAgent && AI_COMPANION_API_KEY) return;
+        forwardAiCommandToSession(msg);
+        return;
+      }
+
+      if (msg.type === 'ai:state') {
+        const sessionId = String(msg.sessionId || meta.aiGameSessionId || '');
+        const sess = aiGameSessions.get(sessionId);
+        if (!sess || !msg.state) return;
+        sess.lastState = msg.state;
+
+        const stateStr = JSON.stringify({ type: 'ai:state', sessionId, state: msg.state });
+        let externalHandled = false;
+
+        if (upstreamAiWs && upstreamAiWs.readyState === WebSocket.OPEN && upstreamAiWs.bufferedAmount < 48 * 1024) {
+          upstreamAiWs.send(stateStr);
+          externalHandled = true;
+        }
+        for (const [agentWs, agentInfo] of aiExternalAgents) {
+          if (agentInfo.sessionId && agentInfo.sessionId !== sessionId) continue;
+          if (agentWs.readyState === WebSocket.OPEN && agentWs.bufferedAmount < 48 * 1024) {
+            agentWs.send(stateStr);
+            externalHandled = true;
+          }
+        }
+
+        // If no external AI agent responded recently, run built-in server AI decision over WebSocket
+        const recentExternal = externalHandled && Date.now() - sess.lastExternalCmdTs < 650;
+        if (!recentExternal && ws.readyState === WebSocket.OPEN && ws.bufferedAmount < 32 * 1024) {
+          const decision = computeServerAiDecision(msg.state);
+          ws.send(JSON.stringify({ ...decision, sessionId }));
+        }
+        return;
+      }
 
       if (msg.type === 'room:create') {
         detachFromRoom(ws, true);
@@ -551,10 +900,29 @@ async function startServer() {
       }
     });
 
+    const cleanupAiSocket = () => {
+      if (meta.aiGameSessionId) {
+        aiGameSessions.delete(meta.aiGameSessionId);
+        meta.aiGameSessionId = null;
+      }
+      if (meta.aiAgent) {
+        aiExternalAgents.delete(ws);
+        meta.aiAgent = false;
+        const stillHasExt = upstreamAiConnected || aiExternalAgents.size > 0;
+        for (const sess of aiGameSessions.values()) {
+          if (sess.ws.readyState === WebSocket.OPEN) {
+            sess.ws.send(JSON.stringify({ type: 'ai:ready', sessionId: sess.sessionId, externalConnected: stillHasExt }));
+          }
+        }
+      }
+    };
+
     ws.on('close', () => {
+      cleanupAiSocket();
       detachFromRoom(ws, false);
     });
     ws.on('error', () => {
+      cleanupAiSocket();
       detachFromRoom(ws, false);
     });
   });
@@ -565,6 +933,8 @@ async function startServer() {
       const meta = socketMeta.get(ws);
       if (!meta) return;
       if (!meta.isAlive) {
+        if (meta.aiGameSessionId) aiGameSessions.delete(meta.aiGameSessionId);
+        if (meta.aiAgent) aiExternalAgents.delete(ws);
         detachFromRoom(ws, false);
         ws.terminate();
         return;

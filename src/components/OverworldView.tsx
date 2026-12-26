@@ -3,6 +3,7 @@ import {
   Anchor,
   Award,
   Backpack,
+  Bot,
   Coins,
   Crown,
   Flag,
@@ -31,6 +32,8 @@ interface OverworldViewProps {
   save: SaveData;
   showTouch: boolean;
   coopActive?: boolean;
+  aiCompanionEnabled?: boolean;
+  onToggleAiCompanion?: () => void;
   mpRoomCode?: string | null;
   mpRole?: NetRole | null;
   mpPeerConnected?: boolean;
@@ -57,6 +60,8 @@ export const OverworldView: React.FC<OverworldViewProps> = ({
   save,
   showTouch,
   coopActive = false,
+  aiCompanionEnabled = false,
+  onToggleAiCompanion,
   mpRoomCode = null,
   mpRole = null,
   mpPeerConnected = false,
@@ -347,6 +352,24 @@ export const OverworldView: React.FC<OverworldViewProps> = ({
         </div>
 
         <div className="pointer-events-auto flex items-center gap-1.5 sm:gap-2">
+          {onToggleAiCompanion && !mpRoomCode && !coopActive && (
+            <button
+              type="button"
+              onClick={onToggleAiCompanion}
+              aria-label="Переключить AI-компаньона"
+              title={aiCompanionEnabled ? 'AI-Компаньон включён' : 'Включить AI-Компаньона'}
+              className={`ink-btn flex h-11 items-center gap-1.5 rounded-xl px-2.5 sm:px-3 text-xs sm:text-sm font-extrabold whitespace-nowrap ${
+                aiCompanionEnabled
+                  ? 'bg-emerald-400 text-[#0e1117]'
+                  : 'bg-white text-[#0e1117]'
+              }`}
+            >
+              <Bot className="h-4 w-4 shrink-0" />
+              <span className="hidden md:inline">
+                {aiCompanionEnabled ? 'ИИ: Вкл' : 'ИИ-бот'}
+              </span>
+            </button>
+          )}
           {onOpenMultiplayer && (
             <button
               type="button"

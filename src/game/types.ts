@@ -120,6 +120,7 @@ export interface GameSettings {
   graphics: GraphicsQuality;
   touchMode: TouchMode;
   autoFire: boolean;
+  aiCompanionEnabled?: boolean;
 }
 
 export interface SaveStats {
@@ -237,4 +238,5 @@ export interface BattleHudSnapshot {
   p2SecondaryWeapon?: WeaponId | null;
   p2Dead?: boolean;
   p2Ghost?: boolean;
+  aiCompanion?: boolean;
 }

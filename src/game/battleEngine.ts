@@ -1,4 +1,5 @@
 import { arcadeAudio } from './audio';
+import { AiCompanionGameState, AiObstacleTelemetry } from './aiTypes';
 import { ASSETS, BOSSES, DIFFICULTY_META, getBoss, getWeapon } from './catalog';
 import { drawMugmanCharacter, drawMugmanPlane, drawPlayerGhost } from './coopRender';
 import { NetBattleSnapshot, NetBullet, NetPlayerPose } from './netTypes';
@@ -142,6 +143,7 @@ interface BattleOptions {
   graphics: GraphicsQuality;
   autoFire: boolean;
   coopActive?: boolean;
+  aiCompanionActive?: boolean;
   p2Inventory?: PlayerInventory;
   netRole?: 'local' | 'host' | 'guest';
   onNetSnapshot?: (snap: NetBattleSnapshot) => void;
@@ -285,8 +287,9 @@ export class BattleEngine {
   private hurtRecoil = 0;
   private shootRecoil = 0;
 
-  // Two-Player Co-op (Mugman) state
+  // Two-Player Co-op / AI Companion (Mugman) state
   private coopActive = false;
+  private aiCompanionActive = false;
   private p1Ghost = { active: false, x: 0, y: 0, gone: false };
   private p2Ghost = { active: false, x: 0, y: 0, gone: false };
   private p2 = {
@@ -364,7 +367,8 @@ export class BattleEngine {
     this.maxHp = opts.equippedCharm === 'extra_heart' || this.isChalice ? 4 : 3;
     this.hp = this.maxHp;
 
-    if (opts.coopActive) {
+    if (opts.coopActive || opts.aiCompanionActive) {
+      this.aiCompanionActive = Boolean(opts.aiCompanionActive && !opts.coopActive);
       this.initP2(opts.p2Inventory);
     }
 
@@ -572,11 +576,152 @@ export class BattleEngine {
   }
 
   public activateCoop(inv?: PlayerInventory): void {
-    if (this.coopActive) return;
+    this.aiCompanionActive = false;
+    if (this.coopActive) {
+      this.emitHud();
+      return;
+    }
     this.initP2(inv);
     this.spawnRing(this.p2.x, this.p2.y - 34, '#38bdf8');
     this.spawnBurst(this.p2.x, this.p2.y - 34, 14, '#60a5fa');
     this.emitHud();
+  }
+
+  public deactivateCoop(): void {
+    if (!this.coopActive) return;
+    this.coopActive = false;
+    this.p2Ghost = { active: false, x: 0, y: 0, gone: false };
+    this.input2 = {
+      moveX: 0,
+      moveY: 0,
+      jumpHeld: false,
+      jumpPressed: false,
+      shootHeld: false,
+      dashPressed: false,
+      exPressed: false,
+      swapPressed: false,
+      duckHeld: false,
+    };
+    this.spawnSmokePuff(this.p2.x, this.p2.y - 34, 8);
+    this.emitHud();
+  }
+
+  public setAiCompanion(enabled: boolean, inv?: PlayerInventory): void {
+    this.aiCompanionActive = enabled;
+    if (enabled) {
+      if (!this.coopActive) {
+        this.activateCoop(inv);
+      } else {
+        this.emitHud();
+      }
+    } else if (!this.opts.coopActive && this.opts.netRole === 'local') {
+      this.deactivateCoop();
+    } else {
+      this.emitHud();
+    }
+  }
+
+  public getAiTelemetry(): AiCompanionGameState | null {
+    if (this.finished) return null;
+    const round = (n: number) => Math.round(n * 10) / 10;
+    const obstacles: AiObstacleTelemetry[] = [];
+
+    if (this.opts.stageId === 'metal_dragon') {
+      obstacles.push({ kind: 'lava_floor', x: 0, y: GROUND_Y, w: ARENA_W, h: ARENA_H - GROUND_Y });
+      if (this.dragonTongueActive && this.bossPhase === 2) {
+        obstacles.push({ kind: 'dragon_tongue', x: 180, y: 480, w: 960, h: 48 });
+      }
+    }
+    if (this.bossDeadTimer <= 0) {
+      obstacles.push({
+        kind: 'boss_body',
+        x: Math.round(this.bx - 75),
+        y: Math.round(this.by - 85),
+        w: 150,
+        h: 170,
+      });
+    }
+
+    return {
+      sessionId: '',
+      timestamp: Date.now(),
+      stageId: this.opts.stageId,
+      difficulty: this.opts.difficulty,
+      arena: {
+        width: ARENA_W,
+        height: ARENA_H,
+        groundY: GROUND_Y,
+        isPlane: this.isPlane,
+      },
+      player: {
+        x: round(this.px),
+        y: round(this.py),
+        vx: round(this.pvx),
+        vy: round(this.pvy),
+        facing: this.facing,
+        onGround: this.onGround,
+        ducking: this.ducking,
+        hp: this.hp,
+        maxHp: this.maxHp,
+        exCharge: Math.round(this.exCharge),
+        isGhost: this.p1Ghost.active && !this.p1Ghost.gone,
+        ghostX: round(this.p1Ghost.x),
+        ghostY: round(this.p1Ghost.y),
+        dashReady: this.dashCd <= 0 && this.dashTimer <= 0,
+        activeWeapon: this.activeWeapon,
+      },
+      companion: {
+        x: round(this.p2.x),
+        y: round(this.p2.y),
+        vx: round(this.p2.vx),
+        vy: round(this.p2.vy),
+        facing: this.p2.facing,
+        onGround: this.p2.onGround,
+        ducking: this.p2.ducking,
+        hp: this.p2.hp,
+        maxHp: this.p2.maxHp,
+        exCharge: Math.round(this.p2.exCharge),
+        isGhost: this.p2Ghost.active && !this.p2Ghost.gone,
+        ghostX: round(this.p2Ghost.x),
+        ghostY: round(this.p2Ghost.y),
+        dashReady: this.p2.dashCd <= 0 && this.p2.dashTimer <= 0,
+        activeWeapon: this.p2.activeWeapon,
+      },
+      boss: {
+        id: this.opts.stageId,
+        name: this.bossDef.name,
+        x: round(this.bx),
+        y: round(this.by),
+        hp: Math.round(this.bossHp),
+        maxHp: Math.round(this.bossMaxHp),
+        hpPercent: Math.round((this.bossHp / Math.max(1, this.bossMaxHp)) * 100),
+        phase: this.bossPhase,
+        totalPhases: this.totalPhases,
+        shootAnim: Math.round(this.bossShootAnim * 100) / 100,
+        isAttacking: this.bossShootAnim > 0 || this.enemyBullets.length > 0,
+        isDead: this.bossDeadTimer > 0,
+        isPlane: this.isPlane,
+        stateLabel: this.bossDeadTimer > 0 ? 'knockout' : `phase_${this.bossPhase}`,
+      },
+      attacks: this.enemyBullets.slice(0, 48).map((b) => ({
+        x: round(b.x),
+        y: round(b.y),
+        vx: round(b.vx),
+        vy: round(b.vy),
+        radius: b.radius,
+        kind: b.kind,
+        parryable: b.parryable,
+        warnTimer: round(b.warnTimer ?? 0),
+        life: round(b.life),
+      })),
+      platforms: this.platforms.map((pl) => ({
+        x: Math.round(pl.x),
+        y: Math.round(pl.y),
+        w: Math.round(pl.w),
+        h: 20,
+      })),
+      obstacles,
+    };
   }
 
   public setGraphics(q: GraphicsQuality): void {
@@ -4282,6 +4427,7 @@ export class BattleEngine {
       p2SecondaryWeapon: this.coopActive ? this.p2.secondaryWeapon : undefined,
       p2Dead: this.coopActive ? this.p2.hp <= 0 : undefined,
       p2Ghost: this.coopActive ? this.p2Ghost.active && !this.p2Ghost.gone : undefined,
+      aiCompanion: this.aiCompanionActive,
     });
   }
 
@@ -4377,6 +4523,24 @@ export class BattleEngine {
           isChalice: this.p2.isChalice,
           invulnFlash: this.p2.invulnTimer > 0 && Math.floor(this.p2.invulnTimer * 16) % 2 === 0,
         });
+      }
+      if (this.aiCompanionActive) {
+        const tagX = this.p2.x;
+        const tagY = this.isPlane ? this.p2.y - 46 : this.p2.y - 118;
+        ctx.save();
+        ctx.fillStyle = '#0ea5e9';
+        ctx.strokeStyle = INK;
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.roundRect(tagX - 24, tagY - 12, 48, 19, 7);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = '#ffffff';
+        ctx.font = '900 11px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('AI BOT', tagX, tagY - 2);
+        ctx.restore();
       }
     }
     if (this.p1Ghost.active && !this.p1Ghost.gone) {

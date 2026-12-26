@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  Bot,
   Coins,
   Heart,
   Map,
@@ -11,6 +12,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { arcadeAudio } from '../game/audio';
+import { AICompanionController, AiControllerStatus } from '../game/aiCompanionController';
 import { BattleEngine } from '../game/battleEngine';
 import { RunGunEngine } from '../game/runGunEngine';
 import { gamepadReader } from '../game/gamepad';
@@ -50,6 +52,8 @@ interface BattleViewProps {
   netRole?: 'local' | 'host' | 'guest';
   mpRoomCode?: string | null;
   p2InventoryOverride?: PlayerInventory | null;
+  aiCompanionEnabled?: boolean;
+  onToggleAiCompanion?: () => void;
   onFinish: (result: BattleResult) => BattleResult;
   onRetry: () => void;
   onBackToMap: () => void;
@@ -66,6 +70,8 @@ export const BattleView: React.FC<BattleViewProps> = ({
   netRole = 'local',
   mpRoomCode = null,
   p2InventoryOverride = null,
+  aiCompanionEnabled = false,
+  onToggleAiCompanion,
   onFinish,
   onRetry,
   onBackToMap,
@@ -73,6 +79,8 @@ export const BattleView: React.FC<BattleViewProps> = ({
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const engineRef = useRef<BattleEngine | RunGunEngine | null>(null);
+  const aiControllerRef = useRef<AICompanionController | null>(null);
+  const [aiStatus, setAiStatus] = useState<AiControllerStatus | null>(null);
   const [paused, setPaused] = useState(false);
   const [result, setResult] = useState<BattleResult | null>(null);
   const [displayedGrade, setDisplayedGrade] = useState<Grade>('C');
@@ -240,6 +248,7 @@ export const BattleView: React.FC<BattleViewProps> = ({
       : new BattleEngine(canvas, {
             ...engineOpts,
             coopActive: netRoleRef.current !== 'local' || coopActiveRef.current,
+            aiCompanionActive: Boolean(aiCompanionEnabled && netRoleRef.current === 'local' && !coopActiveRef.current),
             p2Inventory: p2OverrideRef.current ?? saveRef.current.p2,
             netRole: netRoleRef.current,
             onNetSnapshot:
@@ -291,6 +300,7 @@ export const BattleView: React.FC<BattleViewProps> = ({
         setPaused((prev) => {
           const next = !prev;
           engine.setPaused(next);
+          aiControllerRef.current?.setPaused(next);
           arcadeAudio.setMusicPaused(next);
           return next;
         });
@@ -357,6 +367,7 @@ export const BattleView: React.FC<BattleViewProps> = ({
             const next = !prev;
             pausedStateRef.current = next;
             engine.setPaused(next);
+            aiControllerRef.current?.setPaused(next);
             arcadeAudio.setMusicPaused(next);
             return next;
           });
@@ -365,6 +376,7 @@ export const BattleView: React.FC<BattleViewProps> = ({
             pausedStateRef.current = false;
             setPaused(false);
             engine.setPaused(false);
+            aiControllerRef.current?.setPaused(false);
             arcadeAudio.setMusicPaused(false);
           } else if (gp.swapPressed) {
             onBackToMap();
@@ -452,12 +464,55 @@ export const BattleView: React.FC<BattleViewProps> = ({
   // Spawn Mugman immediately if Player 2 joins mid-battle
   useEffect(() => {
     if (coopActive && engineRef.current instanceof BattleEngine) {
+      aiControllerRef.current?.stop();
+      aiControllerRef.current = null;
       engineRef.current.activateCoop(saveRef.current.p2);
       gpRef.current = { x: 0, y: 0, jumpHeld: false, shootHeld: false, duckHeld: false };
       pushInput();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [coopActive]);
+
+  // Manage AI Companion WebSocket Controller lifecycle (only in local mode when no human P2 is active)
+  useEffect(() => {
+    const engine = engineRef.current;
+    const isBossBattle = engine instanceof BattleEngine;
+    const shouldRunAi = Boolean(aiCompanionEnabled && netRole === 'local' && !coopActive && isBossBattle);
+
+    if (!shouldRunAi || !isBossBattle) {
+      if (aiControllerRef.current) {
+        aiControllerRef.current.stop();
+        aiControllerRef.current = null;
+      }
+      setAiStatus(null);
+      if (isBossBattle && netRole === 'local' && !coopActive) {
+        engine.setAiCompanion(false);
+      }
+      return;
+    }
+
+    engine.setAiCompanion(true, saveRef.current.p2);
+    const controller = new AICompanionController({
+      getState: () => engine.getAiTelemetry(),
+      onInput: (input) => engine.setInput2(input),
+      onStatusChange: (status) => setAiStatus(status),
+    });
+    aiControllerRef.current = controller;
+    controller.start();
+    controller.setPaused(paused);
+
+    return () => {
+      controller.stop();
+      if (aiControllerRef.current === controller) {
+        aiControllerRef.current = null;
+      }
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [aiCompanionEnabled, coopActive, netRole, stageId, difficulty]);
+
+  useEffect(() => {
+    aiControllerRef.current?.setPaused(paused || Boolean(result));
+  }, [paused, result]);
 
   // Smooth spinning grade roulette on victory before slamming onto the real earned grade
   useEffect(() => {
@@ -510,6 +565,7 @@ export const BattleView: React.FC<BattleViewProps> = ({
     setPaused((prev) => {
       const next = !prev;
       engineRef.current?.setPaused(next);
+      aiControllerRef.current?.setPaused(next);
       arcadeAudio.setMusicPaused(next);
       if (netRoleRef.current !== 'local') {
         mpClient.sendBattlePause(next);
@@ -677,6 +733,14 @@ export const BattleView: React.FC<BattleViewProps> = ({
                 <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border-2 border-[#0e1117] bg-blue-600 p-0.5">
                   <MugmanAvatar className="h-full w-full" />
                 </div>
+                {hud.aiCompanion && (
+                  <span
+                    className="rounded-md border border-[#0e1117] bg-emerald-400 px-1.5 py-0.5 text-[10px] font-black leading-none text-[#0e1117]"
+                    title={aiStatus?.externalAiConnected ? 'Внешний ИИ (WebSocket)' : 'Серверный ИИ (WebSocket)'}
+                  >
+                    AI
+                  </span>
+                )}
               </div>
 
               <div className="flex items-center gap-1">
@@ -708,6 +772,25 @@ export const BattleView: React.FC<BattleViewProps> = ({
               <span className="font-mono-num">{hud.timeSec.toFixed(1)}с</span>
             </div>
           )}
+          {onToggleAiCompanion &&
+            netRole === 'local' &&
+            !coopActive &&
+            stageId !== 'tutorial' &&
+            stageId !== 'run_gun' &&
+            stageId !== 'run_gun_2' && (
+              <button
+                type="button"
+                onClick={onToggleAiCompanion}
+                aria-label="Переключить AI-компаньона"
+                title={aiCompanionEnabled ? 'Выключить AI-компаньона' : 'Включить AI-компаньона'}
+                className={`ink-btn flex h-11 items-center gap-1.5 rounded-xl px-2.5 text-xs font-extrabold whitespace-nowrap ${
+                  aiCompanionEnabled ? 'bg-emerald-400 text-[#0e1117]' : 'bg-white text-[#0e1117]'
+                }`}
+              >
+                <Bot className="h-4 w-4 shrink-0" />
+                <span className="hidden md:inline">{aiCompanionEnabled ? 'ИИ Вкл' : 'ИИ'}</span>
+              </button>
+            )}
           <button
             type="button"
             onClick={togglePause}
@@ -739,8 +822,10 @@ export const BattleView: React.FC<BattleViewProps> = ({
         <div className="pointer-events-none fixed bottom-3 left-1/2 z-10 hidden -translate-x-1/2 md:block rounded-lg bg-[#0e1117]/65 px-3 py-1 text-[11px] font-medium text-white/90 whitespace-nowrap">
           {netRole !== 'local' && mpRoomCode
             ? `Онлайн (${mpRoomCode}) · Ты: ${netRole === 'host' ? 'Капхед (красный)' : 'Магмэн (синий)'} · Парируй розовую душу брата!`
-            : hud.coopActive
-            ? 'Клавиатура: Капхед (красный) · Геймпад: Магмэн (синий) · Парируй розовую душу брата!'
+            : hud.aiCompanion
+              ? `AI-Компаньон (Магмэн) · ${aiStatus?.externalAiConnected ? 'Внешний ИИ' : 'Серверный ИИ'} · WASD/Стрелки · Z огонь · Space прыжок · Shift рывок`
+              : hud.coopActive
+                ? 'Клавиатура: Капхед (красный) · Геймпад: Магмэн (синий) · Парируй розовую душу брата!'
             : gamepadConnected
               ? 'Стик/D-Pad движение · A прыжок/пари · X/RT огонь · Y/RB рывок · B супер · LB оружие · Start пауза'
               : stageId === 'sky_baron'
@@ -815,6 +900,27 @@ export const BattleView: React.FC<BattleViewProps> = ({
                 <RotateCcw className="h-4 w-4" />
                 <span>Начать заново</span>
               </button>
+              {onToggleAiCompanion &&
+                netRole === 'local' &&
+                !coopActive &&
+                stageId !== 'tutorial' &&
+                stageId !== 'run_gun' &&
+                stageId !== 'run_gun_2' && (
+                  <button
+                    type="button"
+                    onClick={onToggleAiCompanion}
+                    className={`ink-btn flex min-h-[48px] items-center justify-center gap-2 rounded-xl text-sm font-extrabold ${
+                      aiCompanionEnabled
+                        ? 'bg-emerald-400 text-[#0e1117]'
+                        : 'bg-sky-100 text-[#0e1117]'
+                    }`}
+                  >
+                    <Bot className="h-4 w-4" />
+                    <span>
+                      {aiCompanionEnabled ? 'AI-Компаньон: Вкл' : 'AI-Компаньон: Выкл'}
+                    </span>
+                  </button>
+                )}
               <button
                 type="button"
                 onClick={onOpenSettings}

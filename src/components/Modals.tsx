@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   Award,
+  Bot,
   Check,
   Copy,
   Music,
@@ -213,6 +214,27 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               }`}
             >
               {s.autoFire ? 'Вкл' : 'Выкл'}
+            </button>
+          </div>
+
+          <div className="flex items-center justify-between border-t border-slate-200 pt-4">
+            <div className="flex items-start gap-2.5 pr-3">
+              <Bot className="mt-0.5 h-5 w-5 shrink-0 text-emerald-600" />
+              <div>
+                <div className="font-bold text-[#0e1117]">AI-Компаньон (Магмэн)</div>
+                <div className="text-xs text-slate-500">
+                  Управляет напарником через WebSocket (отключается при локальном/онлайн коопе)
+                </div>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => patch({ aiCompanionEnabled: !s.aiCompanionEnabled })}
+              className={`ink-btn min-h-[40px] shrink-0 rounded-xl px-4 text-xs font-extrabold ${
+                s.aiCompanionEnabled ? 'bg-emerald-400 text-[#0e1117]' : 'bg-slate-200 text-slate-600'
+              }`}
+            >
+              {s.aiCompanionEnabled ? 'Вкл' : 'Выкл'}
             </button>
           </div>
 

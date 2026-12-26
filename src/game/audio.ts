@@ -56,6 +56,7 @@ class ArcadeAudio {
     graphics: 'high',
     touchMode: 'auto',
     autoFire: true,
+    aiCompanionEnabled: false,
   };
 
   private musicCache = new Map<string, HTMLAudioElement>();

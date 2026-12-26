@@ -380,6 +380,23 @@ export default function App() {
     setSave((prev) => ({ ...prev, settings: next }));
   };
 
+  const handleToggleAiCompanion = useCallback(() => {
+    arcadeAudio.click();
+    setSave((prev) => {
+      const nextEnabled = !prev.settings.aiCompanionEnabled;
+      showToast(
+        nextEnabled ? 'AI-Компаньон включён' : 'AI-Компаньон выключен',
+        nextEnabled
+          ? 'Магмэн подключится к боям с боссами через WebSocket'
+          : 'Магмэн-бот отключён'
+      );
+      return {
+        ...prev,
+        settings: { ...prev.settings, aiCompanionEnabled: nextEnabled },
+      };
+    });
+  }, [showToast]);
+
   const handleBuyWeapon = (id: WeaponId) => {
     const w = getWeapon(id);
     if (save.ownedWeapons.includes(id) || save.coins < w.price) return;
@@ -751,6 +768,8 @@ export default function App() {
           save={save}
           showTouch={showTouch}
           coopActive={effectiveCoop}
+          aiCompanionEnabled={Boolean(save.settings.aiCompanionEnabled)}
+          onToggleAiCompanion={handleToggleAiCompanion}
           mpRoomCode={mpRoomCode}
           mpRole={mpRole}
           mpPeerConnected={mpPeerConnected}
@@ -819,6 +838,8 @@ export default function App() {
           netRole={battleNetRole}
           mpRoomCode={mpRoomCode}
           p2InventoryOverride={mpRole === 'host' ? (mpRoom?.guest?.inventory ?? null) : null}
+          aiCompanionEnabled={Boolean(save.settings.aiCompanionEnabled)}
+          onToggleAiCompanion={handleToggleAiCompanion}
           onFinish={handleBattleFinish}
           onRetry={() => {
             arcadeAudio.click();
