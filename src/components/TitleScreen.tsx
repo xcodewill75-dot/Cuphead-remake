@@ -46,6 +46,8 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
           <span className="font-mono-num text-emerald-600">
             {unlockedAchievements}/{totalAchievements}
           </span>
+          <span aria-hidden="true" className="text-slate-300">·</span>
+          <span className="font-mono-num text-sky-700">v2.5</span>
         </div>
 
         <button
@@ -74,7 +76,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
         </div>
 
         <p className="mb-4 sm:mb-7 max-w-md text-xs sm:text-base font-medium text-white drop-shadow-[0_2px_4px_rgba(0,0,0,0.65)]">
-          Новый стиль 2026 года, четыре уникальных босса, магазин оружия, три уровня сложности и удобный джойстик для телефона.
+          2 острова, 10 уникальных боссов, воздушный бой на самолёте, Астральная печенька (4 HP, 2× прыжок) и Металлический Дракон.
         </p>
 
         <div className="flex w-full max-w-sm flex-col gap-2.5 sm:gap-3">

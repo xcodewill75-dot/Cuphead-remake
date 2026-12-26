@@ -206,6 +206,10 @@ export const OverworldView: React.FC<OverworldViewProps> = ({
               Остров {save.currentIsland}
             </span>
             <span aria-hidden="true" className="hidden sm:inline text-slate-300">·</span>
+            <span className="hidden lg:inline font-extrabold text-amber-600">
+              {save.equippedCharm === 'astral_cookie' ? 'Печенька · 4 HP' : 'Герой · ' + (save.equippedCharm === 'extra_heart' ? '4 HP' : '3 HP')}
+            </span>
+            <span aria-hidden="true" className="hidden sm:inline text-slate-300">·</span>
             <span className="hidden sm:inline text-slate-600">
               {getWeapon(save.equippedPrimary).name}
               {save.equippedSecondary ? ` / ${getWeapon(save.equippedSecondary).name}` : ''}
@@ -221,9 +225,15 @@ export const OverworldView: React.FC<OverworldViewProps> = ({
             type="button"
             onClick={() => setEquipOpen(true)}
             aria-label="Экипировка"
-            className="ink-btn flex h-11 items-center gap-1.5 rounded-xl bg-sky-300 px-2.5 sm:px-3 text-xs sm:text-sm font-extrabold text-[#0e1117] whitespace-nowrap"
+            className={`ink-btn flex h-11 items-center gap-1.5 rounded-xl px-2.5 sm:px-3 text-xs sm:text-sm font-extrabold text-[#0e1117] whitespace-nowrap ${
+              save.equippedCharm === 'astral_cookie' ? 'bg-amber-300' : 'bg-sky-300'
+            }`}
           >
-            <Backpack className="h-4 w-4 shrink-0" />
+            {save.equippedCharm === 'astral_cookie' ? (
+              <Sparkles className="h-4 w-4 shrink-0" />
+            ) : (
+              <Backpack className="h-4 w-4 shrink-0" />
+            )}
             <span className="hidden md:inline">Экипировка</span>
           </button>
           <button
