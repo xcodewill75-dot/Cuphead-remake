@@ -7,12 +7,11 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import zlib from 'zlib';
 import { WebSocket, WebSocketServer } from 'ws';
-import {
-  ALLOWED_AI_COMMANDS,
-  type AiCommand,
-  type AiCommandPayload,
-  type AiCompanionGameState,
-  type AiGameToServerMsg,
+import type {
+  AiCommand,
+  AiCommandPayload,
+  AiCompanionGameState,
+  AiGameToServerMsg,
 } from './src/game/aiTypes.ts';
 import type {
   ClientToServerMsg,
@@ -96,6 +95,15 @@ function verifyAiApiKey(candidate: unknown): boolean {
   const h2 = crypto.createHash('sha256').update(candidate.trim()).digest();
   return crypto.timingSafeEqual(h1, h2);
 }
+
+const ALLOWED_AI_COMMANDS = new Set<AiCommand>([
+  'MOVE_LEFT',
+  'MOVE_RIGHT',
+  'JUMP',
+  'SHOOT',
+  'DASH',
+  'IDLE',
+]);
 
 function sanitizeAiCommands(payload: AiCommandPayload): AiCommand[] {
   const out: AiCommand[] = [];
