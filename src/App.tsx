@@ -81,6 +81,8 @@ export default function App() {
       setGamepadConnected(gamepadReader.isAnyConnected());
     };
     const onKeyDown = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA') return;
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       setKeyboardActive(true);
     };
@@ -545,27 +547,28 @@ export default function App() {
           };
         }
 
-        if (raw.stageId === 'run_gun') {
+        if (raw.stageId === 'run_gun' || raw.stageId === 'run_gun_2') {
           if (!raw.won) {
             return { ...prev, stats: nextStats };
           }
+          const isSecond = raw.stageId === 'run_gun_2';
+          const prevRec = isSecond ? prev.runGun2 : prev.runGun;
           const collected = raw.coinsCollected ?? 0;
-          const prevCollected = prev.runGun?.coinsCollected ?? 0;
+          const prevCollected = prevRec?.coinsCollected ?? 0;
           actualCoins = Math.max(0, collected - prevCollected);
-          firstTimeClear = !prev.runGun?.cleared;
+          firstTimeClear = !prevRec?.cleared;
+          const nextRec = {
+            cleared: true,
+            pacifist: Boolean(prevRec?.pacifist || raw.isPacifist),
+            bestGrade: pickBetterGrade(prevRec?.bestGrade ?? null, raw.grade),
+            bestTime:
+              prevRec?.bestTime == null ? raw.timeSec : Math.min(prevRec.bestTime, raw.timeSec),
+            coinsCollected: Math.max(prevCollected, collected),
+          };
           return {
             ...prev,
             coins: prev.coins + actualCoins,
-            runGun: {
-              cleared: true,
-              pacifist: Boolean(prev.runGun?.pacifist || raw.isPacifist),
-              bestGrade: pickBetterGrade(prev.runGun?.bestGrade ?? null, raw.grade),
-              bestTime:
-                prev.runGun?.bestTime == null
-                  ? raw.timeSec
-                  : Math.min(prev.runGun.bestTime, raw.timeSec),
-              coinsCollected: Math.max(prevCollected, collected),
-            },
+            ...(isSecond ? { runGun2: nextRec } : { runGun: nextRec }),
             stats: nextStats,
           };
         }
@@ -632,17 +635,27 @@ export default function App() {
     setBattleStage({ stageId: 'tutorial', difficulty: 'simple' });
     setBattleNonce((n) => n + 1);
     setScreen('battle');
-    if (mpClient.role === 'host') {
-      mpClient.sendBattleStart('tutorial', 'simple');
-    }
   };
 
-  const startRunGun = () => {
+  const startRunGun = (stageId: 'run_gun' | 'run_gun_2' = 'run_gun') => {
     arcadeAudio.click();
-    setBattleStage({ stageId: 'run_gun', difficulty: 'regular' });
+    setBattleStage({ stageId, difficulty: 'regular' });
     setBattleNonce((n) => n + 1);
     setScreen('battle');
   };
+
+  const handleClaimCornCoins = useCallback(() => {
+    arcadeAudio.buy();
+    setSave((prev) => {
+      if (prev.stats.cornNpcClaimed) return prev;
+      return {
+        ...prev,
+        coins: prev.coins + 3,
+        stats: { ...prev.stats, cornNpcClaimed: true },
+      };
+    });
+    showToast('Подарок от Кукурузы!', '+3 монеты добавлены в кошелёк');
+  }, [showToast]);
 
   const getLocalInv = (): PlayerInventory => ({
     ownedWeapons: save.ownedWeapons,
@@ -693,8 +706,12 @@ export default function App() {
     mpRoomCode && (mpRole === 'host' ? mpRoom?.guest?.connected : mpRoom?.host?.connected)
   );
   const effectiveCoop = coopActive || mpPeerConnected;
+  const isSideScroll =
+    battleStage.stageId === 'tutorial' ||
+    battleStage.stageId === 'run_gun' ||
+    battleStage.stageId === 'run_gun_2';
   const battleNetRole: 'local' | 'host' | 'guest' =
-    mpRoomCode && mpRole && battleStage.stageId !== 'run_gun' ? mpRole : 'local';
+    mpRoomCode && mpRole && !isSideScroll ? mpRole : 'local';
 
   return (
     <main className="relative h-[100dvh] w-full overflow-hidden">
@@ -757,6 +774,7 @@ export default function App() {
           onToggleCharmP2={handleToggleCharmP2}
           onStartTutorial={startTutorial}
           onStartRunGun={startRunGun}
+          onClaimCornCoins={handleClaimCornCoins}
           onStartBoss={startBoss}
           onSailToIsland={handleSailToIsland}
           onOpenAchievements={() => {

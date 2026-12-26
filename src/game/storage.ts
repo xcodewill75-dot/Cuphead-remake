@@ -34,7 +34,7 @@ const EMPTY_RUN_GUN = (): RunGunRecord => ({
 export function createDefaultSave(): SaveData {
   return {
     version: 2,
-    coins: 4, // Starter coins so player can sample the shop early
+    coins: 0, // Start with 0 coins: +1 from Tutorial, +3 from Corn NPC!
     ownedWeapons: ['peashooter'],
     equippedPrimary: 'peashooter',
     equippedSecondary: null,
@@ -61,6 +61,7 @@ export function createDefaultSave(): SaveData {
       veggie_gang: EMPTY_RECORD(),
     },
     runGun: EMPTY_RUN_GUN(),
+    runGun2: EMPTY_RUN_GUN(),
     achievements: [],
     stats: {
       totalParries: 0,
@@ -69,6 +70,7 @@ export function createDefaultSave(): SaveData {
       coinsSpent: 0,
       totalExUsed: 0,
       tutorialCompleted: false,
+      cornNpcClaimed: false,
     },
     settings: {
       sfxEnabled: true,
@@ -80,7 +82,7 @@ export function createDefaultSave(): SaveData {
       autoFire: true,
     },
     currentIsland: 1,
-    playerMapPos: { x: 0.22, y: 0.52 },
+    playerMapPos: { x: 0.14, y: 0.56 },
     updatedAt: Date.now(),
   };
 }
@@ -173,6 +175,13 @@ function normalizeSave(raw: Partial<SaveData> | null | undefined): SaveData {
       bestTime: typeof raw.runGun?.bestTime === 'number' ? raw.runGun.bestTime : null,
       coinsCollected: Math.max(0, Math.floor(raw.runGun?.coinsCollected ?? 0)),
     },
+    runGun2: {
+      cleared: Boolean(raw.runGun2?.cleared),
+      pacifist: Boolean(raw.runGun2?.pacifist),
+      bestGrade: (raw.runGun2?.bestGrade as Grade | null) ?? null,
+      bestTime: typeof raw.runGun2?.bestTime === 'number' ? raw.runGun2.bestTime : null,
+      coinsCollected: Math.max(0, Math.floor(raw.runGun2?.coinsCollected ?? 0)),
+    },
     achievements: Array.isArray(raw.achievements) ? Array.from(new Set(raw.achievements)) : [],
     stats: {
       totalParries: Math.max(0, Math.floor(raw.stats?.totalParries ?? 0)),
@@ -181,6 +190,7 @@ function normalizeSave(raw: Partial<SaveData> | null | undefined): SaveData {
       coinsSpent: Math.max(0, Math.floor(raw.stats?.coinsSpent ?? 0)),
       totalExUsed: Math.max(0, Math.floor(raw.stats?.totalExUsed ?? 0)),
       tutorialCompleted: Boolean(raw.stats?.tutorialCompleted),
+      cornNpcClaimed: Boolean(raw.stats?.cornNpcClaimed),
     },
     settings: {
       sfxEnabled: raw.settings?.sfxEnabled ?? base.settings.sfxEnabled,
@@ -307,8 +317,8 @@ export function importSaveCode(code: string): SaveData | null {
 }
 
 export function hasAnySaveProgress(data: SaveData): boolean {
-  if (data.stats.tutorialCompleted) return true;
-  if (data.runGun?.cleared) return true;
+  if (data.stats.tutorialCompleted || data.stats.cornNpcClaimed) return true;
+  if (data.runGun?.cleared || data.runGun2?.cleared) return true;
   if (data.stats.totalWins > 0) return true;
   if (data.ownedWeapons.length > 1) return true;
   if (data.ownedCharms.length > 0) return true;

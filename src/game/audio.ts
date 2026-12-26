@@ -17,6 +17,7 @@ type MusicTrack =
   | 'metal_dragon'
   | 'veggie_gang'
   | 'run_gun'
+  | 'run_gun_2'
   | 'tutorial';
 
 const audioPath = (p: string) => `${import.meta.env.BASE_URL}${p.replace(/^\//, '')}`;
@@ -27,6 +28,7 @@ const TRACK_URLS: Record<Exclude<MusicTrack, 'none'>, string> = {
   shop: audioPath('assets/aistudio/cuphead_35._Kristofer_Maddigan_-_Porkrinds_Shop_de38d188.mp3'),
   tutorial: audioPath('assets/aistudio/06_-inkwell-isle-one_a68f30f5.mp3'),
   run_gun: audioPath('assets/aistudio/06_-inkwell-isle-one_a68f30f5.mp3'),
+  run_gun_2: audioPath('assets/aistudio/06_-inkwell-isle-one_a68f30f5.mp3'),
   volt_diva: audioPath('assets/aistudio/07_-botanic-panic_6e53565f.mp3'),
   chrono_titan: audioPath('assets/aistudio/07_-botanic-panic_6e53565f.mp3'),
   nitro_kraken: audioPath('assets/aistudio/07_-botanic-panic_6e53565f.mp3'),
@@ -70,6 +72,7 @@ class ArcadeAudio {
   private unlocked = false;
   private musicPaused = false;
   private musicDucked = false;
+  private lastBossSfx = new Map<string, number>();
 
   private getMusicEl(url: string): HTMLAudioElement {
     let el = this.musicCache.get(url);
@@ -504,6 +507,44 @@ class ArcadeAudio {
     notes.forEach((n, i) => {
       window.setTimeout(() => this.playTone(n, n, 0.18, 'sine', 0.42), i * 85);
     });
+  }
+
+  private allowBossSfx(key: string, cooldownMs: number): boolean {
+    const now = performance.now();
+    const prev = this.lastBossSfx.get(key) ?? 0;
+    if (now - prev < cooldownMs) return false;
+    this.lastBossSfx.set(key, now);
+    return true;
+  }
+
+  public bossShot(pitch = 1): void {
+    if (!this.allowBossSfx('shot', 85)) return;
+    this.playTone(430 * pitch, 145 * pitch, 0.11, 'square', 0.28);
+    this.playTone(220 * pitch, 95 * pitch, 0.09, 'triangle', 0.22);
+  }
+
+  public bossHeavy(): void {
+    if (!this.allowBossSfx('heavy', 140)) return;
+    this.playTone(155, 42, 0.26, 'sawtooth', 0.52);
+    this.playTone(98, 38, 0.28, 'triangle', 0.48);
+  }
+
+  public bossLaser(): void {
+    if (!this.allowBossSfx('laser', 160)) return;
+    this.playTone(840, 290, 0.24, 'sawtooth', 0.38);
+    window.setTimeout(() => this.playTone(1160, 420, 0.18, 'square', 0.26), 35);
+  }
+
+  public bossCry(): void {
+    if (!this.allowBossSfx('cry', 240)) return;
+    this.playTone(540, 260, 0.18, 'sine', 0.34);
+    window.setTimeout(() => this.playTone(430, 190, 0.2, 'triangle', 0.3), 85);
+  }
+
+  public bossSummon(): void {
+    if (!this.allowBossSfx('summon', 180)) return;
+    this.playTone(320, 620, 0.12, 'triangle', 0.34);
+    window.setTimeout(() => this.playTone(520, 860, 0.14, 'sine', 0.3), 65);
   }
 }
 

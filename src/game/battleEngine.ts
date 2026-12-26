@@ -161,6 +161,11 @@ export class BattleEngine {
   private hudTimer = 0;
   private netSyncTimer = 0;
   private netSeq = 0;
+  private netTargetP1: { x: number; y: number; vx: number; vy: number } | null = null;
+  private netTargetP2: { x: number; y: number; vx: number; vy: number } | null = null;
+  private netTargetBoss: { x: number; y: number } | null = null;
+  private netLastSnapAge = 0;
+  private pendingNetSfx: string[] = [];
   private elapsed = 0;
   private hitstop = 0;
   private shakeMag = 0;
@@ -648,6 +653,51 @@ export class BattleEngine {
     }
   }
 
+  private playSfxCue(cue: string): void {
+    switch (cue) {
+      case 'boss_shot':
+        arcadeAudio.bossShot(1);
+        break;
+      case 'boss_shot_hi':
+        arcadeAudio.bossShot(1.25);
+        break;
+      case 'boss_shot_lo':
+        arcadeAudio.bossShot(0.78);
+        break;
+      case 'boss_heavy':
+        arcadeAudio.bossHeavy();
+        break;
+      case 'boss_laser':
+        arcadeAudio.bossLaser();
+        break;
+      case 'boss_cry':
+        arcadeAudio.bossCry();
+        break;
+      case 'boss_summon':
+        arcadeAudio.bossSummon();
+        break;
+      case 'boss_phase':
+        arcadeAudio.bossPhase();
+        break;
+      case 'knockout':
+        arcadeAudio.knockout();
+        break;
+      case 'parry':
+        arcadeAudio.parry();
+        break;
+      case 'ex':
+        arcadeAudio.exSpecial();
+        break;
+    }
+  }
+
+  private emitBattleSfx(cue: string): void {
+    this.playSfxCue(cue);
+    if (this.opts.netRole === 'host' && this.pendingNetSfx.length < 6 && !this.pendingNetSfx.includes(cue)) {
+      this.pendingNetSfx.push(cue);
+    }
+  }
+
   private consumeEdges(): { jump: boolean; dash: boolean; ex: boolean; swap: boolean } {
     const e = {
       jump: this.input.jumpPressed,
@@ -666,11 +716,16 @@ export class BattleEngine {
     if (this.opts.netRole !== 'guest') return;
     if (snap.seq <= this.netSeq) return;
     this.netSeq = snap.seq;
+    this.netLastSnapAge = 0;
 
     this.elapsed = snap.elapsed;
     this.bossAnim = snap.bossAnim;
-    this.bx = snap.bx;
-    this.by = snap.by;
+    const firstSync = !this.netTargetP1;
+    this.netTargetBoss = { x: snap.bx, y: snap.by };
+    if (firstSync || Math.hypot(snap.bx - this.bx, snap.by - this.by) > 190) {
+      this.bx = snap.bx;
+      this.by = snap.by;
+    }
     this.bossHp = snap.bossHp;
     this.bossMaxHp = snap.bossMaxHp;
     this.bossPhase = snap.bossPhase;
@@ -702,8 +757,11 @@ export class BattleEngine {
 
     // P1 (Cuphead)
     const p1 = snap.p1;
-    this.px = p1.x;
-    this.py = p1.y;
+    this.netTargetP1 = { x: p1.x, y: p1.y, vx: p1.vx, vy: p1.vy };
+    if (firstSync || Math.hypot(p1.x - this.px, p1.y - this.py) > 160) {
+      this.px = p1.x;
+      this.py = p1.y;
+    }
     this.pvx = p1.vx;
     this.pvy = p1.vy;
     this.facing = p1.facing;
@@ -733,11 +791,14 @@ export class BattleEngine {
     this.p1Ghost.x = p1.ghostX;
     this.p1Ghost.y = p1.ghostY;
 
-    // P2 (Mugman)
+    // P2 (Mugman - Guest's character)
     this.coopActive = true;
     const p2 = snap.p2;
-    this.p2.x = p2.x;
-    this.p2.y = p2.y;
+    this.netTargetP2 = { x: p2.x, y: p2.y, vx: p2.vx, vy: p2.vy };
+    if (firstSync || Math.hypot(p2.x - this.p2.x, p2.y - this.p2.y) > 160) {
+      this.p2.x = p2.x;
+      this.p2.y = p2.y;
+    }
     this.p2.vx = p2.vx;
     this.p2.vy = p2.vy;
     this.p2.facing = p2.facing;
@@ -818,8 +879,12 @@ export class BattleEngine {
       this.platforms = snap.platforms.map((p) => ({ x: p.x, y: p.y, w: p.w }));
     }
 
+    if (snap.sfxEvents && snap.sfxEvents.length > 0) {
+      for (const cue of snap.sfxEvents) {
+        this.playSfxCue(cue);
+      }
+    }
     this.updateScarf();
-    this.emitHud();
   }
 
   public applyNetFinish(result: BattleResult): void {
@@ -975,22 +1040,100 @@ export class BattleEngine {
       playerBullets,
       enemyBullets,
       platforms: this.platforms.map((pl) => ({ x: round(pl.x), y: round(pl.y), w: round(pl.w) })),
+      sfxEvents: this.pendingNetSfx.length > 0 ? this.pendingNetSfx.splice(0) : undefined,
     };
   }
 
   private update(dt: number): void {
     if (this.finished) return;
 
-    // Guest client mode: render live authoritative state from Host, only animate ambient clouds/particles
+    // Guest client mode: 60fps smooth prediction & interpolation between Host snapshots
     if (this.opts.netRole === 'guest') {
+      this.elapsed += dt;
+      this.bossAnim += dt;
+      this.netLastSnapAge += dt;
+
       for (const c of this.bgClouds) {
         c.x -= c.spd * dt;
         if (c.x < -160) c.x = ARENA_W + 140;
       }
+
+      if (this.bossHitFlash > 0) this.bossHitFlash = Math.max(0, this.bossHitFlash - dt);
+      if (this.bossShootAnim > 0) this.bossShootAnim = Math.max(0, this.bossShootAnim - dt * 3.8);
+      if (this.veggieSpitAnim > 0) this.veggieSpitAnim = Math.max(0, this.veggieSpitAnim - dt * 5);
+      if (this.shakeMag > 0) this.shakeMag = Math.max(0, this.shakeMag - dt * 36);
+      if (this.phaseTransTimer > 0) this.phaseTransTimer = Math.max(0, this.phaseTransTimer - dt);
+      if (this.phaseTransFlash > 0) this.phaseTransFlash = Math.max(0, this.phaseTransFlash - dt * 2.2);
+      if (this.muzzleFlash > 0) this.muzzleFlash = Math.max(0, this.muzzleFlash - dt);
+      if (this.p2.muzzleFlash > 0) this.p2.muzzleFlash = Math.max(0, this.p2.muzzleFlash - dt);
+
+      const exClamp = Math.min(this.netLastSnapAge, 0.085);
+      const blend = Math.min(1, dt * 22);
+      if (this.netTargetP1) {
+        const tx = this.netTargetP1.x + this.netTargetP1.vx * exClamp;
+        const ty = this.netTargetP1.y + this.netTargetP1.vy * exClamp;
+        this.px += (tx - this.px) * blend;
+        this.py += (ty - this.py) * blend;
+        if (Math.abs(this.pvx) > 18) this.runCycle += dt * 13;
+      }
+      if (this.netTargetP2) {
+        const tx2 = this.netTargetP2.x + this.netTargetP2.vx * exClamp;
+        const ty2 = this.netTargetP2.y + this.netTargetP2.vy * exClamp;
+        this.p2.x += (tx2 - this.p2.x) * blend;
+        this.p2.y += (ty2 - this.p2.y) * blend;
+        if (Math.abs(this.p2.vx) > 18) this.p2.runCycle += dt * 13;
+      }
+      if (this.netTargetBoss) {
+        const bossBlend = Math.min(1, dt * 18);
+        this.bx += (this.netTargetBoss.x - this.bx) * bossBlend;
+        this.by += (this.netTargetBoss.y - this.by) * bossBlend;
+      }
+      if (this.p1Ghost.active && !this.p1Ghost.gone) this.p1Ghost.y -= 44 * dt;
+      if (this.p2Ghost.active && !this.p2Ghost.gone) this.p2Ghost.y -= 44 * dt;
+
+      // Advance projectiles smoothly at 60fps on Guest
+      for (let i = this.playerBullets.length - 1; i >= 0; i--) {
+        const b = this.playerBullets[i];
+        b.life -= dt;
+        if (b.weapon === 'lobber') {
+          b.vy += 1500 * dt;
+          if (b.y + b.radius >= GROUND_Y && b.vy > 0) {
+            b.y = GROUND_Y - b.radius;
+            b.vy = -520;
+          }
+        }
+        b.x += b.vx * dt;
+        b.y += b.vy * dt;
+        if (b.life <= 0) this.playerBullets.splice(i, 1);
+      }
+
+      for (let i = this.enemyBullets.length - 1; i >= 0; i--) {
+        const b = this.enemyBullets[i];
+        if (b.isTarget) continue;
+        b.life -= dt;
+        if (b.kind === 'psy_warn' || b.kind === 'dragon_tail_warn' || b.kind === 'laser_warn') {
+          if (b.warnTimer !== undefined) b.warnTimer = Math.max(0, b.warnTimer - dt);
+        } else if (b.kind !== 'psy_beam' && b.kind !== 'dragon_tail_slam' && b.kind !== 'laser_beam') {
+          b.x += b.vx * dt;
+          b.y += b.vy * dt;
+          if (b.angle !== undefined && (b.kind === 'gear' || b.kind === 'star' || b.kind === 'dragon_star' || b.kind === 'dragon_star_mini')) {
+            b.angle += dt * 7;
+          }
+        }
+        if (b.life <= 0) this.enemyBullets.splice(i, 1);
+      }
+
+      const guestAlive = this.p2.hp > 0 && this.bossDeadTimer <= 0;
+      const wantGuestShoot =
+        guestAlive &&
+        (this.input.shootHeld || this.opts.autoFire) &&
+        this.p2.activeWeapon !== 'charge';
+      arcadeAudio.setShootingLoop(wantGuestShoot, 1.0);
+
       this.updateParticles(dt);
       this.updateScarf();
       this.hudTimer += dt;
-      if (this.hudTimer >= 0.08) {
+      if (this.hudTimer >= 0.09) {
         this.hudTimer = 0;
         this.emitHud();
       }
@@ -2368,7 +2511,7 @@ export class BattleEngine {
       this.spawnSmokePuff(this.bx, this.by, 18);
       this.spawnBurst(this.bx, this.by, 34, this.bossDef.secondaryColor);
       this.spawnBurst(this.bx, this.by, 20, '#facc15');
-      arcadeAudio.bossPhase();
+      this.emitBattleSfx('boss_phase');
       if (this.opts.stageId === 'veggie_gang') {
         this.veggieTransitionGrace = 1.9;
         if (targetPhase === 2) {
@@ -2697,7 +2840,7 @@ export class BattleEngine {
           angle: 0,
         });
         this.spawnBurst(this.bx - 84, GROUND_Y - 40, 8, isPink ? '#ff2e97' : '#a16207');
-        arcadeAudio.hitBoss();
+        this.emitBattleSfx('boss_shot_lo');
 
         this.potatoShotIdx += 1;
         if (this.potatoShotIdx >= 4) {
@@ -2727,6 +2870,7 @@ export class BattleEngine {
             maxLife: 4.2,
           });
         }
+        this.emitBattleSfx('boss_cry');
         this.bossAttackTimer = isExpert ? 0.58 : 0.78;
       } else {
         // Phase 3: Carrot — alternates homing mini-carrots & 3rd-eye waiting lasers!
@@ -2756,6 +2900,7 @@ export class BattleEngine {
               angle: Math.PI / 2,
             });
           }
+          this.emitBattleSfx('boss_summon');
           this.carrotMode = 'laser';
           this.bossAttackTimer = isExpert ? 1.35 : 1.75;
         } else {
@@ -2793,6 +2938,7 @@ export class BattleEngine {
               angle: 0,
             });
           }
+          this.emitBattleSfx('boss_shot');
           this.bossAttackTimer = isExpert ? 1.05 : 1.38;
         } else if (this.bossPatternIdx === 1) {
           // Aimed biplane machine-gun burst with trailing pink parry star
@@ -2813,6 +2959,7 @@ export class BattleEngine {
               angle: ang,
             });
           }
+          this.emitBattleSfx('boss_shot_hi');
           this.bossAttackTimer = isExpert ? 0.95 : 1.28;
         } else {
           // Propeller ring burst
@@ -2834,6 +2981,7 @@ export class BattleEngine {
               angle: 0,
             });
           }
+          this.emitBattleSfx('boss_shot');
           this.bossAttackTimer = isExpert ? 1.25 : 1.55;
         }
       } else if (p === 2) {
@@ -2856,6 +3004,7 @@ export class BattleEngine {
               angle: Math.random() * Math.PI * 2,
             });
           }
+          this.emitBattleSfx('boss_heavy');
           this.bossAttackTimer = isExpert ? 1.15 : 1.48;
         } else if (this.bossPatternIdx === 1) {
           // Horizontal lightning arc telegraph across player's altitude
@@ -2874,6 +3023,7 @@ export class BattleEngine {
             maxLife: 1.45,
             warnTimer: 0.72,
           });
+          this.emitBattleSfx('boss_summon');
           this.bossAttackTimer = isExpert ? 1.25 : 1.65;
         } else {
           // Drifting parachute bombs (alternating pink parryable!)
@@ -2894,6 +3044,7 @@ export class BattleEngine {
               angle: 0,
             });
           });
+          this.emitBattleSfx('boss_summon');
           this.bossAttackTimer = isExpert ? 1.25 : 1.55;
         }
       } else {
@@ -2928,6 +3079,7 @@ export class BattleEngine {
             maxLife: 4.5,
             angle: 0,
           });
+          this.emitBattleSfx('boss_summon');
           this.bossAttackTimer = isExpert ? 1.1 : 1.45;
         } else if (this.bossPatternIdx === 1) {
           // Twin rail lasers framing the player
@@ -2949,6 +3101,7 @@ export class BattleEngine {
               warnTimer: 0.72,
             });
           }
+          this.emitBattleSfx('boss_shot_hi');
           this.bossAttackTimer = isExpert ? 1.2 : 1.55;
         } else {
           // Cross-pattern pink parry stars + high-speed plasma orbs
@@ -2969,6 +3122,7 @@ export class BattleEngine {
               angle: 0,
             });
           }
+          this.emitBattleSfx('boss_shot_hi');
           this.bossAttackTimer = isExpert ? 1.05 : 1.38;
         }
       }
@@ -2995,6 +3149,7 @@ export class BattleEngine {
             maxLife: 5,
           });
         }
+        this.emitBattleSfx('boss_shot_hi');
         this.bossAttackTimer = (isExpert ? 1.05 : 1.55) / (p === 3 ? 1.15 : 1);
       } else if (this.bossPatternIdx === 1) {
         // Bouncing disco spheres
@@ -3015,6 +3170,7 @@ export class BattleEngine {
             bounces: 4,
           });
         }
+        this.emitBattleSfx('boss_summon');
         this.bossAttackTimer = (isExpert ? 1.2 : 1.65);
       } else {
         // Floor equalizer pulse wave
@@ -3044,6 +3200,7 @@ export class BattleEngine {
             maxLife: 4,
           });
         }
+        this.emitBattleSfx('boss_heavy');
         this.bossAttackTimer = isExpert ? 1.0 : 1.45;
       }
     } else if (this.opts.stageId === 'chrono_titan') {
@@ -3067,6 +3224,7 @@ export class BattleEngine {
             angle: 0,
           });
         }
+        this.emitBattleSfx('boss_shot_lo');
         this.bossAttackTimer = isExpert ? 1.2 : 1.65;
       } else if (this.bossPatternIdx === 1) {
         // Rocket fist punch aimed at player height
@@ -3097,6 +3255,7 @@ export class BattleEngine {
             maxLife: 4.5,
           });
         }
+        this.emitBattleSfx('boss_heavy');
         this.bossAttackTimer = isExpert ? 1.15 : 1.6;
       } else {
         // Sweeping reactor laser warning -> beam
@@ -3116,6 +3275,7 @@ export class BattleEngine {
           maxLife: 1.5,
           warnTimer: 0.85,
         });
+        this.emitBattleSfx('boss_summon');
         this.bossAttackTimer = isExpert ? 1.45 : 1.95;
       }
     } else if (this.opts.stageId === 'nitro_kraken') {
@@ -3139,6 +3299,7 @@ export class BattleEngine {
             bounces: pink ? 3 : 1,
           });
         }
+        this.emitBattleSfx('boss_shot_lo');
         this.bossAttackTimer = isExpert ? 1.15 : 1.65;
       } else if (this.bossPatternIdx === 1) {
         // Low wave + mid bubble line
@@ -3166,6 +3327,7 @@ export class BattleEngine {
           life: 4.5,
           maxLife: 4.5,
         });
+        this.emitBattleSfx('boss_heavy');
         this.bossAttackTimer = isExpert ? 1.05 : 1.5;
       } else {
         // Neon storm rain bubbles
@@ -3184,6 +3346,7 @@ export class BattleEngine {
             maxLife: 4.5,
           });
         }
+        this.emitBattleSfx('boss_shot');
         this.bossAttackTimer = isExpert ? 1.1 : 1.55;
       }
     } else if (this.opts.stageId === 'neon_clown') {
@@ -3207,6 +3370,7 @@ export class BattleEngine {
             bounces: 4,
           });
         }
+        this.emitBattleSfx('boss_shot');
         this.bossAttackTimer = isExpert ? 1.1 : 1.55;
       } else if (this.bossPatternIdx === 1) {
         // Spinning carousel star burst
@@ -3228,6 +3392,7 @@ export class BattleEngine {
             angle: ang,
           });
         }
+        this.emitBattleSfx('boss_shot_hi');
         this.bossAttackTimer = isExpert ? 1.05 : 1.5;
       } else {
         // Bumper wave along floor
@@ -3255,6 +3420,7 @@ export class BattleEngine {
           life: 4.5,
           maxLife: 4.5,
         });
+        this.emitBattleSfx('boss_heavy');
         this.bossAttackTimer = isExpert ? 1.05 : 1.45;
       }
     } else if (this.opts.stageId === 'magma_golem') {
@@ -3278,6 +3444,7 @@ export class BattleEngine {
             bounces: 1,
           });
         }
+        this.emitBattleSfx('boss_heavy');
         this.bossAttackTimer = isExpert ? 1.15 : 1.6;
       } else if (this.bossPatternIdx === 1) {
         // Lava fist punch
@@ -3293,6 +3460,7 @@ export class BattleEngine {
           life: 4,
           maxLife: 4,
         });
+        this.emitBattleSfx('boss_heavy');
         this.bossAttackTimer = isExpert ? 1.05 : 1.45;
       } else {
         // Twin magma geyser columns
@@ -3315,6 +3483,7 @@ export class BattleEngine {
             warnTimer: 0.82,
           });
         }
+        this.emitBattleSfx('boss_summon');
         this.bossAttackTimer = isExpert ? 1.3 : 1.8;
       }
     } else if (this.opts.stageId === 'vortex_bird') {
@@ -3338,6 +3507,7 @@ export class BattleEngine {
             angle: ang,
           });
         }
+        this.emitBattleSfx('boss_shot_hi');
         this.bossAttackTimer = isExpert ? 0.95 : 1.4;
       } else if (this.bossPatternIdx === 1) {
         // Spiral wind rings
@@ -3357,6 +3527,7 @@ export class BattleEngine {
             maxLife: 4.8,
           });
         }
+        this.emitBattleSfx('boss_cry');
         this.bossAttackTimer = isExpert ? 1.1 : 1.55;
       } else {
         // Falling storm eggs with parryable core
@@ -3374,6 +3545,7 @@ export class BattleEngine {
             maxLife: 4.5,
           });
         }
+        this.emitBattleSfx('boss_shot');
         this.bossAttackTimer = isExpert ? 1.05 : 1.5;
       }
     } else if (this.opts.stageId === 'cyber_queen') {
@@ -3408,6 +3580,7 @@ export class BattleEngine {
           maxLife: 4.5,
           angle: 0,
         });
+        this.emitBattleSfx('boss_summon');
         this.bossAttackTimer = isExpert ? 1.2 : 1.65;
       } else if (this.bossPatternIdx === 1) {
         // Homing cyber pawns
@@ -3426,6 +3599,7 @@ export class BattleEngine {
             maxLife: 3.8,
           });
         }
+        this.emitBattleSfx('boss_summon');
         this.bossAttackTimer = isExpert ? 1.15 : 1.6;
       } else {
         // Royal radial prism burst
@@ -3447,6 +3621,7 @@ export class BattleEngine {
             angle: ang,
           });
         }
+        this.emitBattleSfx('boss_shot_hi');
         this.bossAttackTimer = isExpert ? 1.1 : 1.55;
       }
     } else if (this.opts.stageId === 'metal_dragon') {
@@ -3477,6 +3652,7 @@ export class BattleEngine {
             maxLife: 6.5,
           });
         }
+        this.emitBattleSfx('boss_shot_lo');
         this.bossAttackTimer = isExpert ? 1.15 : 1.55;
       } else if (p === 2) {
         // Phase 2: Mini-robots marching rightward across the dragon's tongue bridge & jumping at player!
@@ -3500,6 +3676,7 @@ export class BattleEngine {
             maxLife: 7.5,
           });
         }
+        this.emitBattleSfx('boss_summon');
         this.bossAttackTimer = isExpert ? 1.45 : 1.95;
       } else {
         // Phase 3: 3-Headed Mechanical Hydra!
@@ -3525,6 +3702,7 @@ export class BattleEngine {
           life: 6,
           maxLife: 6,
         });
+        this.emitBattleSfx('boss_shot');
         this.bossAttackTimer = isExpert ? 1.15 : 1.65;
       }
     } else {
@@ -3549,6 +3727,7 @@ export class BattleEngine {
             angle: ang,
           });
         }
+        this.emitBattleSfx('boss_shot_hi');
         this.bossAttackTimer = isExpert ? 1.05 : 1.55;
       } else if (this.bossPatternIdx === 1) {
         // Homing solar orbs
@@ -3567,6 +3746,7 @@ export class BattleEngine {
             maxLife: 3.8,
           });
         }
+        this.emitBattleSfx('boss_summon');
         this.bossAttackTimer = isExpert ? 1.15 : 1.65;
       } else {
         // Twin vertical solar pillar telegraphs
@@ -3588,6 +3768,7 @@ export class BattleEngine {
             warnTimer: 0.8,
           });
         }
+        this.emitBattleSfx('boss_summon');
         this.bossAttackTimer = isExpert ? 1.35 : 1.85;
       }
     }
@@ -3725,7 +3906,7 @@ export class BattleEngine {
           this.hitstop = 0.14;
           this.enemyBullets = [];
           this.setBanner('НОКАУТ!', 2.3);
-          arcadeAudio.knockout();
+          this.emitBattleSfx('knockout');
         }
       }
 
@@ -3753,7 +3934,7 @@ export class BattleEngine {
         if ((b.warnTimer ?? 0) <= 0) {
           b.kind = 'psy_beam';
           this.shakeMag = Math.max(this.shakeMag, 9);
-          arcadeAudio.dash();
+          this.emitBattleSfx('boss_laser');
         }
       } else if (b.kind === 'psy_beam') {
         // Point-to-segment distance check from Carrot's 3rd eye through locked target spot!
@@ -3788,7 +3969,7 @@ export class BattleEngine {
           b.kind = 'dragon_tail_slam';
           this.shakeMag = Math.max(this.shakeMag, 12);
           this.spawnBurst(b.x + (b.w ?? 72) / 2, GROUND_Y, 16, '#f97316');
-          arcadeAudio.dash();
+          this.emitBattleSfx('boss_heavy');
         }
       } else if (b.kind === 'dragon_tail_slam') {
         const w = b.w ?? 72;
@@ -3803,7 +3984,7 @@ export class BattleEngine {
         if ((b.warnTimer ?? 0) <= 0) {
           b.kind = 'laser_beam';
           this.shakeMag = Math.max(this.shakeMag, 8);
-          arcadeAudio.dash();
+          this.emitBattleSfx('boss_laser');
         }
       } else if (b.kind === 'laser_beam') {
         const w = b.w ?? 60;
@@ -4248,6 +4429,22 @@ export class BattleEngine {
     }
 
     ctx.restore();
+
+    // Subtle Cuphead-style theater edge vignette for richer contrast
+    if (this.opts.graphics !== 'low') {
+      const vig = ctx.createRadialGradient(
+        cw * 0.5,
+        ch * 0.46,
+        Math.min(cw, ch) * 0.34,
+        cw * 0.5,
+        ch * 0.5,
+        Math.max(cw, ch) * 0.78
+      );
+      vig.addColorStop(0, 'rgba(14, 17, 23, 0)');
+      vig.addColorStop(1, 'rgba(14, 17, 23, 0.24)');
+      ctx.fillStyle = vig;
+      ctx.fillRect(0, 0, cw, ch);
+    }
   }
 
   private drawArenaBackground(ctx: CanvasRenderingContext2D): void {
@@ -4359,13 +4556,58 @@ export class BattleEngine {
     ctx.fillStyle = sky;
     ctx.fillRect(-1600, -1000, ARENA_W + 3200, GROUND_Y + 1000);
 
-    // Sun / glowing celestial disc
+    // Sun / glowing celestial disc + soft diagonal sunbeams
     const sunX = this.opts.stageId === 'astra_sphinx' ? 680 : 320;
     const sunY = this.opts.stageId === 'volt_diva' ? 250 : 170;
+    if (this.opts.graphics !== 'low') {
+      ctx.save();
+      ctx.fillStyle =
+        this.opts.stageId === 'astra_sphinx' || this.opts.stageId === 'metal_dragon'
+          ? 'rgba(250, 204, 21, 0.08)'
+          : 'rgba(255, 255, 255, 0.08)';
+      for (let r = 0; r < 4; r++) {
+        ctx.beginPath();
+        ctx.moveTo(sunX - 18 + r * 14, sunY);
+        ctx.lineTo(sunX - 240 + r * 260, GROUND_Y);
+        ctx.lineTo(sunX - 120 + r * 260, GROUND_Y);
+        ctx.closePath();
+        ctx.fill();
+      }
+      ctx.restore();
+    }
     ctx.fillStyle = this.opts.stageId === 'astra_sphinx' ? '#fef08a' : 'rgba(255,255,255,0.45)';
     ctx.beginPath();
     ctx.arc(sunX, sunY, 92, 0, Math.PI * 2);
     ctx.fill();
+    ctx.fillStyle = 'rgba(255,255,255,0.18)';
+    ctx.beginPath();
+    ctx.arc(sunX, sunY, 122, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Twinkling stars & glowing embers on dramatic/night stages
+    if (
+      this.opts.graphics !== 'low' &&
+      (this.opts.stageId === 'volt_diva' ||
+        this.opts.stageId === 'cyber_queen' ||
+        this.opts.stageId === 'astra_sphinx' ||
+        this.opts.stageId === 'neon_clown' ||
+        this.opts.stageId === 'metal_dragon')
+    ) {
+      const isEmber = this.opts.stageId === 'metal_dragon';
+      for (let s = 0; s < 18; s++) {
+        const sx = (s * 173 + 64) % ARENA_W;
+        const sy = isEmber
+          ? GROUND_Y - ((s * 59 + this.bossAnim * (42 + (s % 4) * 14)) % 480)
+          : 34 + ((s * 89) % 240);
+        const tw = 0.35 + Math.abs(Math.sin(this.bossAnim * 2.8 + s * 1.3)) * 0.65;
+        ctx.fillStyle = isEmber
+          ? `rgba(251, 146, 60, ${tw * 0.78})`
+          : `rgba(255, 255, 255, ${tw * 0.68})`;
+        ctx.beginPath();
+        ctx.arc(sx, sy, isEmber ? 2.5 + (s % 3) : 2 + (s % 2), 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
 
     // Stylized 2026 clouds
     if (this.opts.graphics !== 'low') {
@@ -4644,9 +4886,11 @@ export class BattleEngine {
       ctx.fillStyle = this.bossDef.floorColor;
       ctx.fillRect(-1600, GROUND_Y, ARENA_W + 3200, ARENA_H + 1000);
 
-      // Thick comic top strip
+      // Thick comic top strip + highlight bevel
       ctx.fillStyle = this.bossDef.floorAccent;
       ctx.fillRect(-1600, GROUND_Y, ARENA_W + 3200, 14);
+      ctx.fillStyle = 'rgba(255,255,255,0.28)';
+      ctx.fillRect(-1600, GROUND_Y + 2, ARENA_W + 3200, 4);
       ctx.strokeStyle = INK;
       ctx.lineWidth = 5;
       ctx.beginPath();
@@ -4654,10 +4898,24 @@ export class BattleEngine {
       ctx.lineTo(ARENA_W + 1600, GROUND_Y);
       ctx.stroke();
 
-      // Subtle moving deck chevrons
-      ctx.fillStyle = 'rgba(255,255,255,0.08)';
+      // Subtle deck chevrons, stone pebbles, and comic floor seams
+      ctx.fillStyle = 'rgba(255,255,255,0.09)';
       for (let x = -1580; x < ARENA_W + 1580; x += 96) {
         ctx.fillRect(x, GROUND_Y + 34, 46, 12);
+      }
+      ctx.fillStyle = 'rgba(14, 17, 23, 0.22)';
+      for (let x = 32; x < ARENA_W; x += 110) {
+        ctx.beginPath();
+        ctx.ellipse(x, GROUND_Y + 26 + ((x * 7) % 18), 11 + (x % 6), 4.5, 0, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.strokeStyle = 'rgba(14, 17, 23, 0.24)';
+      ctx.lineWidth = 2.5;
+      for (let x = 60; x < ARENA_W; x += 160) {
+        ctx.beginPath();
+        ctx.moveTo(x, GROUND_Y + 14);
+        ctx.lineTo(x - 16, GROUND_Y + 64);
+        ctx.stroke();
       }
     }
   }
@@ -4667,7 +4925,7 @@ export class BattleEngine {
     for (const plat of this.platforms) {
       if (isTower) {
         // Hovering riveted steel platform with subtle crimson/amber thruster glow
-        ctx.fillStyle = 'rgba(249, 115, 22, 0.32)';
+        ctx.fillStyle = 'rgba(249, 115, 22, 0.36)';
         ctx.beginPath();
         ctx.ellipse(plat.x + plat.w * 0.5, plat.y + 26, plat.w * 0.36, 9, 0, 0, Math.PI * 2);
         ctx.fill();
@@ -4686,6 +4944,12 @@ export class BattleEngine {
         ctx.arc(plat.x + plat.w - 14, plat.y + 13, 3.2, 0, Math.PI * 2);
         ctx.fill();
       } else {
+        // Drop shadow under floating platform
+        ctx.fillStyle = 'rgba(14, 17, 23, 0.22)';
+        ctx.beginPath();
+        ctx.roundRect(plat.x + 3, plat.y + 7, plat.w, 19, 10);
+        ctx.fill();
+
         ctx.fillStyle = '#ffffff';
         ctx.strokeStyle = INK;
         ctx.lineWidth = 4;
@@ -4697,6 +4961,13 @@ export class BattleEngine {
         ctx.fillStyle = this.bossDef.floorAccent;
         ctx.beginPath();
         ctx.roundRect(plat.x + 8, plat.y + 4, plat.w - 16, 7, 4);
+        ctx.fill();
+
+        // Corner rivets & wood grain ticks
+        ctx.fillStyle = INK;
+        ctx.beginPath();
+        ctx.arc(plat.x + 13, plat.y + 13, 2.2, 0, Math.PI * 2);
+        ctx.arc(plat.x + plat.w - 13, plat.y + 13, 2.2, 0, Math.PI * 2);
         ctx.fill();
       }
     }

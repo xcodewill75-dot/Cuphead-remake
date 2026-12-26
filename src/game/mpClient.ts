@@ -1,6 +1,7 @@
 import {
   ClientToServerMsg,
   NetBattleSnapshot,
+  NetChatMessage,
   NetMapPos,
   NetPlayerInput,
   NetRole,
@@ -25,6 +26,7 @@ class MultiplayerClient {
   public role: NetRole | null = null;
   public room: NetRoomSnapshot | null = null;
   public connected = false;
+  public chatMessages: NetChatMessage[] = [];
 
   private getWsUrl(): string {
     const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
@@ -149,6 +151,7 @@ class MultiplayerClient {
         this.roomCode = msg.code;
         this.role = msg.role;
         this.room = msg.room;
+        this.chatMessages = Array.isArray(msg.room.chatHistory) ? [...msg.room.chatHistory] : [];
         this.lastCode = msg.code;
         this.lastToken = msg.token;
         this.shouldReconnect = true;
@@ -157,11 +160,15 @@ class MultiplayerClient {
         this.roomCode = msg.code;
         this.role = msg.role;
         this.room = msg.room;
+        this.chatMessages = Array.isArray(msg.room.chatHistory) ? [...msg.room.chatHistory] : [];
         break;
       case 'room:state':
       case 'peer:joined':
       case 'peer:left':
         this.room = msg.room;
+        break;
+      case 'chat:msg':
+        this.chatMessages = [...this.chatMessages.slice(-49), msg.message];
         break;
       case 'room:error':
         if (msg.message.includes('закрыл') || msg.message.includes('не существует')) {
@@ -175,6 +182,7 @@ class MultiplayerClient {
     this.roomCode = null;
     this.role = null;
     this.room = null;
+    this.chatMessages = [];
     this.lastCode = null;
     this.lastToken = null;
     this.shouldReconnect = false;
@@ -233,6 +241,13 @@ class MultiplayerClient {
     this.clearRoomState();
   }
 
+  public sendChat(text: string): void {
+    if (!this.roomCode) return;
+    const cleaned = text.trim().slice(0, 180);
+    if (!cleaned) return;
+    this.send({ type: 'chat:send', text: cleaned });
+  }
+
   public sendInventory(inventory: PlayerInventory): void {
     if (!this.roomCode) return;
     this.send({ type: 'inventory:update', inventory });
@@ -240,6 +255,7 @@ class MultiplayerClient {
 
   public sendMapMove(pos: NetMapPos): void {
     if (!this.roomCode) return;
+    if (this.ws && this.ws.bufferedAmount > 24 * 1024) return;
     this.send({ type: 'map:move', pos });
   }
 
@@ -255,11 +271,14 @@ class MultiplayerClient {
 
   public sendBattleInput(input: NetPlayerInput): void {
     if (this.role !== 'guest') return;
+    const hasEdge = input.jumpPressed || input.dashPressed || input.exPressed || input.swapPressed;
+    if (!hasEdge && this.ws && this.ws.bufferedAmount > 24 * 1024) return;
     this.send({ type: 'battle:input', input });
   }
 
   public sendBattleState(state: NetBattleSnapshot): void {
     if (this.role !== 'host') return;
+    if (this.ws && this.ws.bufferedAmount > 48 * 1024) return;
     this.send({ type: 'battle:state', state });
   }
 

@@ -8,6 +8,7 @@ import { WebSocket, WebSocketServer } from 'ws';
 import type {
   ClientToServerMsg,
   NetBattleSnapshot,
+  NetChatMessage,
   NetMapPos,
   NetPhase,
   NetRole,
@@ -33,6 +34,7 @@ interface RoomMember {
   inventory: PlayerInventory;
   mapPos: NetMapPos;
   lastSeen: number;
+  lastChatTs: number;
 }
 
 interface Room {
@@ -48,6 +50,7 @@ interface Room {
   host: RoomMember;
   guest: RoomMember | null;
   lastBattleState: NetBattleSnapshot | null;
+  chat: NetChatMessage[];
 }
 
 interface SocketMeta {
@@ -152,6 +155,7 @@ function toRoomSnapshot(room: Room): NetRoomSnapshot {
           mapPos: room.guest.mapPos,
         }
       : null,
+    chatHistory: room.chat,
   };
 }
 
@@ -313,9 +317,11 @@ async function startServer() {
             inventory: sanitizeInventory(msg.inventory),
             mapPos,
             lastSeen: Date.now(),
+            lastChatTs: 0,
           },
           guest: null,
           lastBattleState: null,
+          chat: [],
         };
         rooms.set(code, room);
         meta.roomCode = code;
@@ -352,6 +358,7 @@ async function startServer() {
           inventory: sanitizeInventory(msg.inventory),
           mapPos,
           lastSeen: Date.now(),
+          lastChatTs: 0,
         };
         room.updatedAt = Date.now();
         meta.roomCode = code;
@@ -474,6 +481,28 @@ async function startServer() {
           broadcast(room, { type: 'room:state', room: toRoomSnapshot(room) });
           break;
         }
+        case 'chat:send': {
+          if (!sender) return;
+          const now = Date.now();
+          if (now - sender.lastChatTs < 240) return;
+          const text = String(msg.text || '')
+            .replace(/\s+/g, ' ')
+            .trim()
+            .slice(0, 180);
+          if (!text) return;
+          sender.lastChatTs = now;
+          const chatMsg: NetChatMessage = {
+            id: generateToken(),
+            role: meta.role,
+            sender: sender.name,
+            text,
+            ts: now,
+          };
+          room.chat.push(chatMsg);
+          if (room.chat.length > 40) room.chat.shift();
+          broadcast(room, { type: 'chat:msg', message: chatMsg });
+          break;
+        }
         case 'battle:input': {
           if (meta.role !== 'guest') return;
           send(room.host.ws, { type: 'battle:input', input: msg.input });
@@ -482,8 +511,9 @@ async function startServer() {
         case 'battle:state': {
           if (meta.role !== 'host') return;
           room.lastBattleState = msg.state;
-          if (room.guest) {
-            send(room.guest.ws, { type: 'battle:state', state: msg.state });
+          const gws = room.guest?.ws;
+          if (gws && gws.readyState === WebSocket.OPEN && gws.bufferedAmount < 64 * 1024) {
+            send(gws, { type: 'battle:state', state: msg.state });
           }
           break;
         }

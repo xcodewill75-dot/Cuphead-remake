@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Check, Copy, Link2, LogOut, Users, Wifi, WifiOff, X } from 'lucide-react';
 import { NetRole, NetRoomSnapshot } from '../game/netTypes';
 import { CupheadAvatar, MugmanAvatar } from './CharacterArt';
+import { MultiplayerChat } from './MultiplayerChat';
 
 interface MultiplayerModalProps {
   roomCode: string | null;
@@ -241,6 +242,8 @@ export const MultiplayerModal: React.FC<MultiplayerModalProps> = ({
                     : 'Отправь код или ссылку другу. Пока ждёшь, можно гулять по острову.'
                   : 'Ты в комнате! Когда хост запустит бой, ты подключишься автоматически.'}
               </div>
+
+              <MultiplayerChat variant="embedded" role={role} roomCode={roomCode} />
 
               <button
                 type="button"

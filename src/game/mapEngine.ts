@@ -1,13 +1,13 @@
-import { BOSSES, ISLAND1_BOSS_IDS, MAP_NODES, MAP_SHIPS, isIsland2Unlocked } from './catalog';
+import { BOSSES, ISLAND1_BOSS_IDS, MAP_NODES, MAP_SHIPS, getNodeUnlockInfo, isIsland2Unlocked } from './catalog';
 import { BossId, GraphicsQuality, SaveData } from './types';
 
 export interface MapNode {
-  id: 'tutorial' | 'shop' | 'run_gun' | 'ship' | BossId;
+  id: 'tutorial' | 'corn_npc' | 'shop' | 'run_gun' | 'run_gun_2' | 'ship' | BossId;
   x: number; // normalized 0..1
   y: number;
   label: string;
   sublabel: string;
-  kind: 'tutorial' | 'shop' | 'run_gun' | 'boss' | 'ship';
+  kind: 'tutorial' | 'npc' | 'shop' | 'run_gun' | 'boss' | 'ship';
   color: string;
   cleared?: boolean;
   pacifist?: boolean;
@@ -16,12 +16,13 @@ export interface MapNode {
   portrait?: string;
   targetIsland?: 1 | 2;
   locked?: boolean;
+  lockReason?: string;
   isFinal?: boolean;
   isPlane?: boolean;
 }
 
-const WORLD_W = 1280;
-const WORLD_H = 720;
+const WORLD_W = 1960;
+const WORLD_H = 1080;
 const INK = '#0e1117';
 
 export class OverworldEngine {
@@ -107,29 +108,20 @@ export class OverworldEngine {
 
   private getCameraTransform(viewW: number, viewH: number): { scale: number; ox: number; oy: number } {
     const aspect = viewW / Math.max(1, viewH);
-    let scale: number;
-    let ox: number;
-    let oy: number;
-
-    if (aspect < 1.05) {
-      // Portrait phone: zoom gently around the hero so nodes & labels stay big and easy to tap
-      scale = Math.max(viewW / 860, Math.min(viewW / 660, viewH / 980));
-      const scaledW = WORLD_W * scale;
-      const scaledH = WORLD_H * scale;
-      ox =
-        scaledW <= viewW
-          ? (viewW - scaledW) / 2
-          : Math.max(viewW - scaledW, Math.min(0, viewW / 2 - this.px * scale));
-      oy =
-        scaledH <= viewH
-          ? (viewH - scaledH) / 2
-          : Math.max(viewH - scaledH, Math.min(0, viewH / 2 - this.py * scale));
-    } else {
-      // Landscape phone / desktop: crisp full-island overview
-      scale = Math.min(viewW / 1180, viewH / 660);
-      ox = (viewW - WORLD_W * scale) / 2;
-      oy = (viewH - WORLD_H * scale) / 2;
-    }
+    const scale =
+      aspect < 1.05
+        ? Math.max(viewW / 920, Math.min(viewW / 720, viewH / 1020))
+        : Math.max(viewW / 1380, viewH / 780);
+    const scaledW = WORLD_W * scale;
+    const scaledH = WORLD_H * scale;
+    const ox =
+      scaledW <= viewW
+        ? (viewW - scaledW) / 2
+        : Math.max(viewW - scaledW, Math.min(0, viewW / 2 - this.px * scale));
+    const oy =
+      scaledH <= viewH
+        ? (viewH - scaledH) / 2
+        : Math.max(viewH - scaledH, Math.min(0, viewH / 2 - this.py * scale));
 
     return { scale, ox, oy };
   }
@@ -168,16 +160,27 @@ export class OverworldEngine {
     const nodes: MapNode[] = [];
 
     if (island === 1) {
+      const rg2Lock = getNodeUnlockInfo(this.save, 'run_gun_2');
       nodes.push(
         {
           id: 'tutorial',
           x: MAP_NODES.tutorial.x,
           y: MAP_NODES.tutorial.y,
           label: 'Обучение',
-          sublabel: this.save.stats.tutorialCompleted ? 'Пройдено · +5 монет' : 'База и парирование',
+          sublabel: this.save.stats.tutorialCompleted ? 'Пройдено · +1 монета' : 'База и парирование · +1 монета',
           kind: 'tutorial',
           color: '#22c55e',
           cleared: this.save.stats.tutorialCompleted,
+        },
+        {
+          id: 'corn_npc',
+          x: MAP_NODES.cornNpc.x,
+          y: MAP_NODES.cornNpc.y,
+          label: 'Кукуруза',
+          sublabel: this.save.stats.cornNpcClaimed ? 'Советы по острову' : 'Подарок: +3 монеты!',
+          kind: 'npc',
+          color: '#facc15',
+          cleared: this.save.stats.cornNpcClaimed,
         },
         {
           id: 'shop',
@@ -192,34 +195,56 @@ export class OverworldEngine {
           id: 'run_gun',
           x: MAP_NODES.runGun.x,
           y: MAP_NODES.runGun.y,
-          label: 'Run & Gun',
+          label: 'Run & Gun 1',
           sublabel: this.save.runGun?.pacifist
             ? 'Пацифист: P ✓'
             : this.save.runGun?.cleared
               ? 'Пройди без урона врагам → P'
-              : 'Беги до финиша · 5 монет',
+              : 'Лес и мини-босс · 5 монет',
           kind: 'run_gun',
           color: '#a855f7',
           cleared: this.save.runGun?.cleared,
           pacifist: this.save.runGun?.pacifist,
+        },
+        {
+          id: 'run_gun_2',
+          x: MAP_NODES.runGun2.x,
+          y: MAP_NODES.runGun2.y,
+          label: 'Run & Gun 2',
+          sublabel: !rg2Lock.unlocked
+            ? rg2Lock.reason ?? 'Закрыто'
+            : this.save.runGun2?.pacifist
+              ? 'Пацифист: P ✓'
+              : this.save.runGun2?.cleared
+                ? 'Пройди без урона врагам → P'
+                : 'Каньон и голем · 5 монет',
+          kind: 'run_gun',
+          color: rg2Lock.unlocked ? '#ea580c' : '#64748b',
+          cleared: this.save.runGun2?.cleared,
+          pacifist: this.save.runGun2?.pacifist,
+          locked: !rg2Lock.unlocked,
+          lockReason: rg2Lock.reason,
         }
       );
     }
 
     for (const b of BOSSES.filter((boss) => boss.island === island)) {
       const rec = this.save.bosses[b.id];
+      const lockInfo = getNodeUnlockInfo(this.save, b.id);
       nodes.push({
         id: b.id,
         x: b.mapPos.x,
         y: b.mapPos.y,
         label: b.name,
-        sublabel: b.arenaName,
+        sublabel: lockInfo.unlocked ? b.arenaName : lockInfo.reason ?? 'Закрыто',
         kind: 'boss',
-        color: b.primaryColor,
+        color: lockInfo.unlocked ? b.primaryColor : '#64748b',
         cleared: rec.simple || rec.regular || rec.expert,
         regularCleared: rec.regular,
         expertCleared: rec.expert,
         portrait: b.portrait,
+        locked: !lockInfo.unlocked,
+        lockReason: lockInfo.reason,
         isFinal: b.isFinal,
         isPlane: b.isPlane,
       });
@@ -240,6 +265,7 @@ export class OverworldEngine {
         color: unlocked ? '#facc15' : '#64748b',
         targetIsland: 2,
         locked: !unlocked,
+        lockReason: 'Пройди всех 4 боссов 1 острова на Regular или выше!',
       });
     } else {
       nodes.push({
@@ -295,7 +321,7 @@ export class OverworldEngine {
     this.anim += dt;
     let vx = 0;
     let vy = 0;
-    const speed = 290;
+    const speed = 385;
 
     if (Math.abs(this.moveX) > 0.1 || Math.abs(this.moveY) > 0.1) {
       vx = this.moveX * speed;
@@ -398,125 +424,186 @@ export class OverworldEngine {
     ctx.translate(ox, oy);
     ctx.scale(scale, scale);
 
-    // Island base shadow & shoreline
+    // Animated sea surf ring pulsing around island shoreline
+    const surfPulse = Math.sin(this.anim * 2.4) * 10;
+    ctx.strokeStyle = isIsland2 ? 'rgba(125, 211, 252, 0.34)' : 'rgba(255, 255, 255, 0.56)';
+    ctx.lineWidth = 8;
+    ctx.beginPath();
+    ctx.ellipse(WORLD_W * 0.49, WORLD_H * 0.5, 845 + surfPulse, 418 + surfPulse * 0.5, 0, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // Distant tiny sailboats bobbing in the surrounding ocean
+    const boats = [
+      [155, 195],
+      [1810, 215],
+      [190, 915],
+    ];
+    for (let i = 0; i < boats.length; i++) {
+      const [bx, by] = boats[i];
+      const bobY = Math.sin(this.anim * 2.1 + i * 2) * 5;
+      ctx.save();
+      ctx.translate(bx, by + bobY);
+      ctx.fillStyle = isIsland2 ? '#64748b' : '#ffffff';
+      ctx.strokeStyle = INK;
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(0, -24);
+      ctx.lineTo(14, -4);
+      ctx.lineTo(0, -4);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#92400e';
+      ctx.beginPath();
+      ctx.moveTo(-16, -2);
+      ctx.lineTo(16, -2);
+      ctx.lineTo(10, 8);
+      ctx.lineTo(-10, 8);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Island base shadow & shoreline (sized for expansive 1960x1080 map!)
     ctx.fillStyle = 'rgba(14, 17, 23, 0.26)';
     ctx.beginPath();
-    ctx.ellipse(WORLD_W * 0.5, WORLD_H * 0.53, 550, 278, 0, 0, Math.PI * 2);
+    ctx.ellipse(WORLD_W * 0.5, WORLD_H * 0.53, 840, 415, 0, 0, Math.PI * 2);
     ctx.fill();
 
     // Shore border
     ctx.fillStyle = isIsland2 ? '#475569' : '#fde68a';
     ctx.strokeStyle = INK;
-    ctx.lineWidth = 6;
+    ctx.lineWidth = 7;
     ctx.beginPath();
-    ctx.ellipse(WORLD_W * 0.49, WORLD_H * 0.5, 535, 265, 0, 0, Math.PI * 2);
+    ctx.ellipse(WORLD_W * 0.49, WORLD_H * 0.5, 815, 395, 0, 0, Math.PI * 2);
     ctx.fill();
+    ctx.stroke();
+
+    // Subtle cove contour lines along beach rim
+    ctx.strokeStyle = isIsland2 ? 'rgba(148, 163, 184, 0.24)' : 'rgba(217, 119, 6, 0.24)';
+    ctx.lineWidth = 3.5;
+    ctx.beginPath();
+    ctx.ellipse(WORLD_W * 0.49, WORLD_H * 0.495, 785, 372, 0, 0, Math.PI * 2);
     ctx.stroke();
 
     // Main island terrace
     ctx.fillStyle = isIsland2 ? '#334155' : '#4ade80';
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 7;
     ctx.beginPath();
-    ctx.ellipse(WORLD_W * 0.49, WORLD_H * 0.49, 495, 232, 0, 0, Math.PI * 2);
+    ctx.ellipse(WORLD_W * 0.49, WORLD_H * 0.49, 755, 348, 0, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
 
     if (isIsland2) {
-      // Dramatic Island 2 biome patches: Carnival / Magma / Sky / Citadel
+      // Dramatic Island 2 biome patches: Carnival / Magma / Sky / Citadel / Veggie Farm
       ctx.fillStyle = '#581c87';
       ctx.beginPath();
-      ctx.ellipse(0.29 * WORLD_W, 0.37 * WORLD_H, 108, 66, 0, 0, Math.PI * 2);
+      ctx.ellipse(0.28 * WORLD_W, 0.35 * WORLD_H, 165, 96, 0, 0, Math.PI * 2);
       ctx.fill();
       ctx.fillStyle = '#7c2d12';
       ctx.beginPath();
-      ctx.ellipse(0.46 * WORLD_W, 0.28 * WORLD_H, 106, 50, 0, 0, Math.PI * 2);
+      ctx.ellipse(0.48 * WORLD_W, 0.27 * WORLD_H, 162, 76, 0, 0, Math.PI * 2);
       ctx.fill();
       ctx.fillStyle = '#0369a1';
       ctx.beginPath();
-      ctx.ellipse(0.48 * WORLD_W, 0.67 * WORLD_H, 118, 52, 0, 0, Math.PI * 2);
+      ctx.ellipse(0.49 * WORLD_W, 0.66 * WORLD_H, 175, 80, 0, 0, Math.PI * 2);
       ctx.fill();
       ctx.fillStyle = '#312e81';
       ctx.beginPath();
-      ctx.ellipse(0.67 * WORLD_W, 0.36 * WORLD_H, 102, 62, 0, 0, Math.PI * 2);
+      ctx.ellipse(0.68 * WORLD_W, 0.36 * WORLD_H, 156, 92, 0, 0, Math.PI * 2);
       ctx.fill();
-      // Sunny vegetable farm patch for Овощебаза
       ctx.fillStyle = '#4d7c0f';
       ctx.beginPath();
-      ctx.ellipse(0.30 * WORLD_W, 0.68 * WORLD_H, 86, 46, 0, 0, Math.PI * 2);
+      ctx.ellipse(0.29 * WORLD_W, 0.68 * WORLD_H, 130, 70, 0, 0, Math.PI * 2);
       ctx.fill();
 
-      // Iconic Riveted Metallic Tower silhouette rising behind the Final Boss!
+      // Iconic Riveted Metallic Tower silhouette rising behind the Final Boss
       ctx.save();
-      ctx.translate(0.83 * WORLD_W, 0.5 * WORLD_H);
+      ctx.translate(0.84 * WORLD_W, 0.51 * WORLD_H);
       ctx.fillStyle = '#1e293b';
       ctx.strokeStyle = INK;
-      ctx.lineWidth = 5;
+      ctx.lineWidth = 6;
       ctx.beginPath();
-      ctx.roundRect(-72, -165, 144, 210, [26, 26, 12, 12]);
+      ctx.roundRect(-94, -220, 188, 270, [32, 32, 14, 14]);
       ctx.fill();
       ctx.stroke();
-      // Tower battlements & glowing red beacon
       ctx.fillStyle = '#475569';
-      for (const bx of [-68, -22, 24]) {
-        ctx.fillRect(bx, -188, 36, 32);
-        ctx.strokeRect(bx, -188, 36, 32);
+      for (const bx of [-86, -28, 30]) {
+        ctx.fillRect(bx, -252, 46, 42);
+        ctx.strokeRect(bx, -252, 46, 42);
       }
       ctx.fillStyle = '#ef4444';
       ctx.beginPath();
-      ctx.arc(0, -140, 10 + Math.sin(this.anim * 6) * 2, 0, Math.PI * 2);
+      ctx.arc(0, -184, 13 + Math.sin(this.anim * 6) * 2.5, 0, Math.PI * 2);
       ctx.fill();
       ctx.restore();
     } else {
-      // Island 1 lush district patches
+      // Island 1 lush biome districts
       ctx.fillStyle = '#38bdf8';
       ctx.beginPath();
-      ctx.ellipse(0.57 * WORLD_W, 0.68 * WORLD_H, 108, 52, 0, 0, Math.PI * 2);
+      ctx.ellipse(0.66 * WORLD_W, 0.66 * WORLD_H, 165, 82, 0, 0, Math.PI * 2);
       ctx.fill();
       ctx.fillStyle = '#fed7aa';
       ctx.beginPath();
-      ctx.ellipse(0.62 * WORLD_W, 0.28 * WORLD_H, 118, 48, 0, 0, Math.PI * 2);
+      ctx.ellipse(0.52 * WORLD_W, 0.25 * WORLD_H, 175, 76, 0, 0, Math.PI * 2);
       ctx.fill();
       ctx.fillStyle = '#e0e7ff';
       ctx.beginPath();
-      ctx.ellipse(0.81 * WORLD_W, 0.48 * WORLD_H, 108, 62, 0, 0, Math.PI * 2);
+      ctx.ellipse(0.77 * WORLD_W, 0.39 * WORLD_H, 165, 92, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#fdba74';
+      ctx.beginPath();
+      ctx.ellipse(0.52 * WORLD_W, 0.49 * WORLD_H, 118, 66, 0, 0, Math.PI * 2);
       ctx.fill();
     }
 
-    // Connecting roads
+    // Connecting roads keyed by node id (color dims if destination node is locked!)
     const nodes = this.getNodes();
-    const pairs: Array<[number, number]> = isIsland2
+    const byId = new Map(nodes.map((n) => [n.id, n]));
+    const roadPairs: Array<[MapNode['id'], MapNode['id']]> = isIsland2
       ? [
-          [6, 0], // return ship - clown
-          [6, 5], // return ship - veggie_gang
-          [5, 2], // veggie_gang - bird
-          [0, 1], // clown - magma
-          [0, 2], // clown - bird
-          [1, 3], // magma - queen
-          [2, 3], // bird - queen
-          [2, 4], // bird - metal dragon
-          [3, 4], // queen - metal dragon
+          ['ship', 'neon_clown'],
+          ['ship', 'veggie_gang'],
+          ['neon_clown', 'magma_golem'],
+          ['veggie_gang', 'vortex_bird'],
+          ['neon_clown', 'vortex_bird'],
+          ['magma_golem', 'cyber_queen'],
+          ['vortex_bird', 'cyber_queen'],
+          ['cyber_queen', 'metal_dragon'],
         ]
       : [
-          [0, 1], // tutorial - shop
-          [0, 2], // tutorial - run_gun
-          [0, 3], // tutorial - volt
-          [1, 3], // shop - volt
-          [2, 7], // run_gun - sky_baron
-          [7, 5], // sky_baron - kraken
-          [3, 4], // volt - chrono
-          [3, 5], // volt - kraken
-          [4, 6], // chrono - astra
-          [5, 6], // kraken - astra
-          [6, 8], // astra - ship
+          ['tutorial', 'corn_npc'],
+          ['corn_npc', 'shop'],
+          ['tutorial', 'run_gun'],
+          ['corn_npc', 'volt_diva'],
+          ['shop', 'volt_diva'],
+          ['volt_diva', 'chrono_titan'],
+          ['volt_diva', 'run_gun_2'],
+          ['volt_diva', 'sky_baron'],
+          ['run_gun', 'sky_baron'],
+          ['chrono_titan', 'nitro_kraken'],
+          ['sky_baron', 'nitro_kraken'],
+          ['nitro_kraken', 'astra_sphinx'],
+          ['astra_sphinx', 'ship'],
         ];
-    ctx.strokeStyle = isIsland2 ? '#94a3b8' : '#ffffff';
-    ctx.lineWidth = 22;
+    ctx.lineWidth = 24;
     ctx.lineCap = 'round';
-    ctx.setLineDash([20, 18]);
-    for (const [a, b] of pairs) {
-      if (!nodes[a] || !nodes[b]) continue;
+    ctx.setLineDash([22, 18]);
+    for (const [idA, idB] of roadPairs) {
+      const a = byId.get(idA);
+      const b = byId.get(idB);
+      if (!a || !b) continue;
+      const roadLocked = Boolean(a.locked || b.locked);
+      ctx.strokeStyle = roadLocked
+        ? 'rgba(100, 116, 139, 0.45)'
+        : isIsland2
+          ? '#94a3b8'
+          : '#ffffff';
       ctx.beginPath();
-      ctx.moveTo(nodes[a].x * WORLD_W, nodes[a].y * WORLD_H);
-      ctx.lineTo(nodes[b].x * WORLD_W, nodes[b].y * WORLD_H);
+      ctx.moveTo(a.x * WORLD_W, a.y * WORLD_H);
+      ctx.lineTo(b.x * WORLD_W, b.y * WORLD_H);
       ctx.stroke();
     }
     ctx.setLineDash([]);
@@ -524,40 +611,80 @@ export class OverworldEngine {
     // Stylized props around island
     if (!isIsland2) {
       const trees = [
-        [160, 260],
-        [410, 560],
-        [690, 490],
-        [920, 220],
+        [240, 320],
+        [630, 860],
+        [1040, 740],
+        [1360, 290],
+        [1520, 560],
+        [820, 250],
+        [440, 270],
+        [1240, 820],
       ];
       for (const [tx, ty] of trees) {
-        ctx.fillStyle = '#16a34a';
+        // Tree shadow
+        ctx.fillStyle = 'rgba(14, 17, 23, 0.16)';
+        ctx.beginPath();
+        ctx.ellipse(tx + 4, ty + 6, 22, 8, 0, 0, Math.PI * 2);
+        ctx.fill();
+        // Trunk
+        ctx.fillStyle = '#78350f';
         ctx.strokeStyle = INK;
         ctx.lineWidth = 3.5;
+        ctx.fillRect(tx - 6, ty - 14, 12, 18);
+        ctx.strokeRect(tx - 6, ty - 14, 12, 18);
+        // Canopy
+        ctx.fillStyle = '#16a34a';
+        ctx.lineWidth = 4;
         ctx.beginPath();
-        ctx.arc(tx, ty - 14, 20, 0, Math.PI * 2);
+        ctx.arc(tx, ty - 22, 26, 0, Math.PI * 2);
         ctx.fill();
         ctx.stroke();
         ctx.fillStyle = '#86efac';
         ctx.beginPath();
-        ctx.arc(tx - 6, ty - 20, 8, 0, Math.PI * 2);
+        ctx.arc(tx - 8, ty - 30, 10, 0, Math.PI * 2);
         ctx.fill();
       }
+      // Wildflower tufts & boulders
+      const flowers = [
+        [370, 580],
+        [750, 390],
+        [930, 610],
+        [1170, 480],
+        [1410, 680],
+      ];
+      for (let i = 0; i < flowers.length; i++) {
+        const [fx, fy] = flowers[i];
+        ctx.fillStyle = i % 2 === 0 ? '#facc15' : '#f472b6';
+        ctx.strokeStyle = INK;
+        ctx.lineWidth = 2.5;
+        for (const [dx, dy] of [[-7, 0], [6, -4], [2, 6]]) {
+          ctx.beginPath();
+          ctx.arc(fx + dx, fy + dy, 4.5, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+        }
+      }
     } else {
-      // Glowing iron lampposts / steel spikes
       const pylons = [
-        [330, 560],
-        [690, 520],
-        [760, 220],
+        [480, 840],
+        [1060, 800],
+        [1180, 290],
+        [1460, 760],
+        [760, 240],
       ];
       for (const [px, py] of pylons) {
+        ctx.fillStyle = 'rgba(250, 204, 21, 0.22)';
+        ctx.beginPath();
+        ctx.arc(px, py - 32, 22 + Math.sin(this.anim * 4 + px) * 3, 0, Math.PI * 2);
+        ctx.fill();
         ctx.fillStyle = '#64748b';
         ctx.strokeStyle = INK;
-        ctx.lineWidth = 3.5;
-        ctx.fillRect(px - 6, py - 24, 12, 26);
-        ctx.strokeRect(px - 6, py - 24, 12, 26);
+        ctx.lineWidth = 4;
+        ctx.fillRect(px - 7, py - 28, 14, 30);
+        ctx.strokeRect(px - 7, py - 28, 14, 30);
         ctx.fillStyle = '#facc15';
         ctx.beginPath();
-        ctx.arc(px, py - 28, 7, 0, Math.PI * 2);
+        ctx.arc(px, py - 32, 9, 0, Math.PI * 2);
         ctx.fill();
         ctx.stroke();
       }
@@ -574,9 +701,19 @@ export class OverworldEngine {
         this.drawShipNode(ctx, nx, ny, n, isNear);
         continue;
       }
+      if (n.kind === 'npc') {
+        this.drawCornNpcNode(ctx, nx, ny, n, isNear);
+        continue;
+      }
 
       // Ground ring
-      ctx.fillStyle = isNear ? '#facc15' : n.isFinal ? 'rgba(239, 68, 68, 0.55)' : 'rgba(255,255,255,0.65)';
+      ctx.fillStyle = n.locked
+        ? 'rgba(100, 116, 139, 0.55)'
+        : isNear
+          ? '#facc15'
+          : n.isFinal
+            ? 'rgba(239, 68, 68, 0.55)'
+            : 'rgba(255,255,255,0.65)';
       ctx.strokeStyle = INK;
       ctx.lineWidth = isNear ? 4.5 : 3;
       ctx.beginPath();
@@ -589,7 +726,7 @@ export class OverworldEngine {
       ctx.translate(nx, ny - 6 + bob);
 
       const baseR = n.isFinal ? 46 : 38;
-      ctx.fillStyle = n.color;
+      ctx.fillStyle = n.locked ? '#475569' : n.color;
       ctx.strokeStyle = INK;
       ctx.lineWidth = n.isFinal ? 6 : 5;
       ctx.beginPath();
@@ -600,6 +737,7 @@ export class OverworldEngine {
       const img = n.kind === 'boss' ? this.images.get(n.id) : null;
       if (img && img.complete && img.naturalWidth > 0) {
         ctx.save();
+        if (n.locked) ctx.globalAlpha = 0.4;
         ctx.beginPath();
         ctx.arc(0, 0, isNear ? baseR : baseR - 6, 0, Math.PI * 2);
         ctx.clip();
@@ -607,12 +745,23 @@ export class OverworldEngine {
         ctx.drawImage(img, -sz / 2, -sz / 2, sz, sz);
         ctx.restore();
       } else {
-        // Icon glyph for tutorial / shop
         ctx.fillStyle = '#ffffff';
         ctx.font = '800 22px "Unbounded", sans-serif';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
         ctx.fillText(n.kind === 'shop' ? '₽' : n.kind === 'run_gun' ? '»' : '★', 0, 2);
+      }
+
+      if (n.locked) {
+        ctx.fillStyle = 'rgba(14, 17, 23, 0.78)';
+        ctx.beginPath();
+        ctx.arc(0, 0, 17, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#facc15';
+        ctx.font = '900 17px "Rubik", sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('🔒', 0, 1);
       }
 
       // Sky plane boss cloud halo & wings
@@ -736,6 +885,111 @@ export class OverworldEngine {
     this.drawMapPlayer(ctx);
 
     ctx.restore();
+  }
+
+  private drawCornNpcNode(
+    ctx: CanvasRenderingContext2D,
+    nx: number,
+    ny: number,
+    n: MapNode,
+    isNear: boolean
+  ): void {
+    const bob = Math.sin(this.anim * 4.2) * 3.5;
+    // Ground shadow
+    ctx.fillStyle = isNear ? '#facc15' : 'rgba(255,255,255,0.68)';
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = isNear ? 4.5 : 3;
+    ctx.beginPath();
+    ctx.ellipse(nx, ny + 30, isNear ? 52 : 42, 16, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.save();
+    ctx.translate(nx, ny + bob);
+
+    // Leafy green husk coat / legs
+    ctx.fillStyle = '#16a34a';
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.moveTo(-24, 24);
+    ctx.quadraticCurveTo(-30, -10, -14, -22);
+    ctx.lineTo(14, -22);
+    ctx.quadraticCurveTo(30, -10, 24, 24);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Golden Corn Cob body
+    ctx.fillStyle = '#facc15';
+    ctx.beginPath();
+    ctx.ellipse(0, -16, 17, 29, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // Kernel lines
+    ctx.strokeStyle = '#ca8a04';
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.moveTo(-7, -38);
+    ctx.lineTo(-7, 6);
+    ctx.moveTo(7, -38);
+    ctx.lineTo(7, 6);
+    ctx.stroke();
+
+    // Cute cartoon eyes & smiling face
+    ctx.fillStyle = '#ffffff';
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    ctx.ellipse(-5, -20, 4.8, 6, 0, 0, Math.PI * 2);
+    ctx.ellipse(5, -20, 4.8, 6, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = INK;
+    ctx.beginPath();
+    ctx.arc(-4, -20, 2, 0, Math.PI * 2);
+    ctx.arc(6, -20, 2, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Cheerful smile
+    ctx.beginPath();
+    ctx.arc(0, -11, 7, 0.15 * Math.PI, 0.85 * Math.PI);
+    ctx.stroke();
+
+    // Bouncing quest bubble when she still has +3 coins for the player!
+    if (!n.cleared) {
+      const qy = -62 + Math.sin(this.anim * 7) * 4;
+      ctx.fillStyle = '#fef08a';
+      ctx.strokeStyle = INK;
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.arc(0, qy, 14, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#dc2626';
+      ctx.font = '900 17px "Rubik", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('!', 0, qy + 1);
+    }
+
+    ctx.restore();
+
+    // Name plate
+    ctx.font = '700 14px "Rubik", sans-serif';
+    const tw = ctx.measureText(n.label).width + 22;
+    ctx.fillStyle = isNear ? '#111827' : '#fef08a';
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.roundRect(nx - tw / 2, ny + 44, tw, 26, 8);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = isNear ? '#ffffff' : '#0e1117';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(n.label, nx, ny + 57.5);
   }
 
   private drawShipNode(

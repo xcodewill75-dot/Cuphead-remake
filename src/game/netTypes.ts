@@ -18,6 +18,14 @@ export interface NetPlayerInfo {
   mapPos: NetMapPos;
 }
 
+export interface NetChatMessage {
+  id: string;
+  role: NetRole;
+  sender: string;
+  text: string;
+  ts: number;
+}
+
 export interface NetRoomSnapshot {
   code: string;
   phase: NetPhase;
@@ -28,6 +36,7 @@ export interface NetRoomSnapshot {
   host: NetPlayerInfo;
   guest: NetPlayerInfo | null;
   paused: boolean;
+  chatHistory?: NetChatMessage[];
 }
 
 export interface NetPlayerInput {
@@ -149,6 +158,7 @@ export interface NetBattleSnapshot {
   playerBullets: NetBullet[];
   enemyBullets: NetBullet[];
   platforms: NetPlatform[];
+  sfxEvents?: string[];
 }
 
 export type ClientToServerMsg =
@@ -156,6 +166,7 @@ export type ClientToServerMsg =
   | { type: 'room:join'; code: string; name: string; inventory: PlayerInventory; mapPos: { x: number; y: number } }
   | { type: 'room:rejoin'; code: string; token: string }
   | { type: 'room:leave' }
+  | { type: 'chat:send'; text: string }
   | { type: 'inventory:update'; inventory: PlayerInventory }
   | { type: 'map:move'; pos: NetMapPos }
   | { type: 'map:island'; island: 1 | 2; pos: { x: number; y: number } }
@@ -173,6 +184,7 @@ export type ServerToClientMsg =
   | { type: 'room:rejoined'; code: string; role: NetRole; room: NetRoomSnapshot; lastBattleState: NetBattleSnapshot | null }
   | { type: 'room:state'; room: NetRoomSnapshot }
   | { type: 'room:error'; message: string }
+  | { type: 'chat:msg'; message: NetChatMessage }
   | { type: 'peer:joined'; role: NetRole; room: NetRoomSnapshot }
   | { type: 'peer:left'; role: NetRole; room: NetRoomSnapshot }
   | { type: 'map:move'; role: NetRole; pos: NetMapPos }

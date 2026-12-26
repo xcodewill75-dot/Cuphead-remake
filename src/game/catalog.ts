@@ -227,7 +227,7 @@ export const BOSSES: BossDef[] = [
     floorAccent: '#22d3ee',
     baseHp: 4800,
     rewardCoins: { simple: 0, regular: 0, expert: 2 },
-    mapPos: { x: 0.4, y: 0.36 },
+    mapPos: { x: 0.37, y: 0.45 },
   },
   {
     id: 'chrono_titan',
@@ -244,7 +244,7 @@ export const BOSSES: BossDef[] = [
     floorAccent: '#fbbf24',
     baseHp: 5300,
     rewardCoins: { simple: 0, regular: 0, expert: 2 },
-    mapPos: { x: 0.59, y: 0.28 },
+    mapPos: { x: 0.52, y: 0.25 },
   },
   {
     id: 'nitro_kraken',
@@ -261,7 +261,7 @@ export const BOSSES: BossDef[] = [
     floorAccent: '#2dd4bf',
     baseHp: 5700,
     rewardCoins: { simple: 0, regular: 0, expert: 2 },
-    mapPos: { x: 0.55, y: 0.67 },
+    mapPos: { x: 0.66, y: 0.66 },
   },
   {
     id: 'astra_sphinx',
@@ -278,7 +278,7 @@ export const BOSSES: BossDef[] = [
     floorAccent: '#facc15',
     baseHp: 6200,
     rewardCoins: { simple: 0, regular: 0, expert: 2 },
-    mapPos: { x: 0.74, y: 0.44 },
+    mapPos: { x: 0.77, y: 0.38 },
   },
   {
     id: 'sky_baron',
@@ -296,7 +296,7 @@ export const BOSSES: BossDef[] = [
     floorAccent: '#facc15',
     baseHp: 5400,
     rewardCoins: { simple: 0, regular: 0, expert: 2 },
-    mapPos: { x: 0.36, y: 0.70 },
+    mapPos: { x: 0.41, y: 0.74 },
   },
 
   // ── Island 2 ──────────────────────────────────────────
@@ -406,14 +406,16 @@ export const BOSSES: BossDef[] = [
 ];
 
 export const MAP_NODES = {
-  tutorial: { x: 0.14, y: 0.56, label: 'Обучение' },
-  shop: { x: 0.25, y: 0.32, label: 'Лавка Кролика' },
-  runGun: { x: 0.22, y: 0.72, label: 'Run & Gun' },
+  tutorial: { x: 0.13, y: 0.56, label: 'Обучение' },
+  cornNpc: { x: 0.21, y: 0.44, label: 'Кукуруза' },
+  shop: { x: 0.25, y: 0.24, label: 'Лавка Кролика' },
+  runGun: { x: 0.22, y: 0.72, label: 'Run & Gun 1' },
+  runGun2: { x: 0.52, y: 0.49, label: 'Run & Gun 2' },
 };
 
 export const MAP_SHIPS = {
-  toIsland2: { x: 0.87, y: 0.69 },
-  toIsland1: { x: 0.14, y: 0.62 },
+  toIsland2: { x: 0.87, y: 0.68 },
+  toIsland1: { x: 0.14, y: 0.60 },
 };
 
 export const ACHIEVEMENTS: AchievementDef[] = [
@@ -421,7 +423,7 @@ export const ACHIEVEMENTS: AchievementDef[] = [
     id: 'tutorial_done',
     name: 'Готов к бою',
     description: 'Пройди тренировочную арену и освой парирование.',
-    rewardCoins: 2,
+    rewardCoins: 0,
     target: 1,
     kind: 'tutorial',
   },
@@ -531,6 +533,60 @@ export function getBoss(id: BossId): BossDef {
 export const BOSS_IDS: BossId[] = BOSSES.map((b) => b.id);
 export const ISLAND1_BOSS_IDS: BossId[] = BOSSES.filter((b) => b.island === 1 && !b.isPlane).map((b) => b.id);
 export const ISLAND2_BOSS_IDS: BossId[] = BOSSES.filter((b) => b.island === 2).map((b) => b.id);
+
+export function isBossClearedAny(save: SaveData, id: BossId): boolean {
+  const r = save.bosses[id];
+  return Boolean(r && (r.simple || r.regular || r.expert));
+}
+
+export function getNodeUnlockInfo(
+  save: SaveData,
+  id: string
+): { unlocked: boolean; reason?: string } {
+  switch (id) {
+    // Always open starter nodes on Island 1
+    case 'tutorial':
+    case 'corn_npc':
+    case 'shop':
+    case 'run_gun':
+    case 'volt_diva':
+      return { unlocked: true };
+    // Island 1 sequential progression
+    case 'chrono_titan':
+    case 'sky_baron':
+    case 'run_gun_2':
+      return isBossClearedAny(save, 'volt_diva')
+        ? { unlocked: true }
+        : { unlocked: false, reason: 'Победи Вольт-Диву, чтобы открыть путь дальше!' };
+    case 'nitro_kraken':
+      return isBossClearedAny(save, 'chrono_titan') || isBossClearedAny(save, 'sky_baron')
+        ? { unlocked: true }
+        : { unlocked: false, reason: 'Победи Хроно-Титана или Небесного Барона!' };
+    case 'astra_sphinx':
+      return isBossClearedAny(save, 'nitro_kraken')
+        ? { unlocked: true }
+        : { unlocked: false, reason: 'Победи Нитро-Кракена, чтобы открыть Храм!' };
+    // Island 2 sequential progression
+    case 'neon_clown':
+    case 'veggie_gang':
+      return { unlocked: true };
+    case 'magma_golem':
+    case 'vortex_bird':
+      return isBossClearedAny(save, 'neon_clown') || isBossClearedAny(save, 'veggie_gang')
+        ? { unlocked: true }
+        : { unlocked: false, reason: 'Победи Неон-Клоуна или Овощебазу!' };
+    case 'cyber_queen':
+      return isBossClearedAny(save, 'magma_golem') && isBossClearedAny(save, 'vortex_bird')
+        ? { unlocked: true }
+        : { unlocked: false, reason: 'Победи Магма-Голема и Вихрь-Птицу!' };
+    case 'metal_dragon':
+      return isBossClearedAny(save, 'cyber_queen')
+        ? { unlocked: true }
+        : { unlocked: false, reason: 'Победи Кибер-Королеву, чтобы войти в Башню!' };
+    default:
+      return { unlocked: true };
+  }
+}
 
 export function isIsland2Unlocked(save: SaveData): boolean {
   return ISLAND1_BOSS_IDS.every((id) => {

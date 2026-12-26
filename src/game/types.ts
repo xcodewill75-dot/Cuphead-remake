@@ -17,7 +17,7 @@ export type BossId =
 
 export type SaveSlotId = 'A' | 'B' | 'K';
 
-export type StageId = 'tutorial' | 'run_gun' | BossId;
+export type StageId = 'tutorial' | 'run_gun' | 'run_gun_2' | BossId;
 
 export type WeaponId =
   | 'peashooter'
@@ -129,6 +129,7 @@ export interface SaveStats {
   coinsSpent: number;
   totalExUsed: number;
   tutorialCompleted: boolean;
+  cornNpcClaimed: boolean;
 }
 
 export interface RunGunRecord {
@@ -158,6 +159,7 @@ export interface SaveData {
   p2?: PlayerInventory;
   bosses: Record<BossId, BossRecord>;
   runGun: RunGunRecord;
+  runGun2?: RunGunRecord;
   achievements: string[];
   stats: SaveStats;
   settings: GameSettings;
@@ -221,6 +223,9 @@ export interface BattleHudSnapshot {
   runGunProgress?: number; // 0..100
   runGunCoins?: number;
   pacifistIntact?: boolean;
+  miniBossName?: string;
+  miniBossHp?: number;
+  miniBossMaxHp?: number;
   // Two-Player Co-op (Mugman) HUD state
   coopActive?: boolean;
   p1Dead?: boolean;

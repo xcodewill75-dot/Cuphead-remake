@@ -27,6 +27,7 @@ import {
   StageId,
 } from '../game/types';
 import { CupheadAvatar, MugmanAvatar } from './CharacterArt';
+import { MultiplayerChat } from './MultiplayerChat';
 import { TouchControls } from './TouchControls';
 
 const ROULETTE_GRADES: Grade[] = ['C', 'B', 'A', 'A+', 'S'];
@@ -126,6 +127,13 @@ export const BattleView: React.FC<BattleViewProps> = ({
   const p2OverrideRef = useRef(p2InventoryOverride);
   p2OverrideRef.current = p2InventoryOverride;
   const guestSendTsRef = useRef(0);
+  const lastGuestInputRef = useRef<{
+    mx: number;
+    my: number;
+    jumpHeld: boolean;
+    shootHeld: boolean;
+    duckHeld: boolean;
+  } | null>(null);
 
   const gpRef = useRef({
     x: 0,
@@ -173,10 +181,30 @@ export const BattleView: React.FC<BattleViewProps> = ({
     edgesRef.current = { jump: false, dash: false, ex: false, swap: false };
 
     if (netRoleRef.current === 'guest') {
+      engineRef.current?.setInput(payload);
+      const qx = Math.round(payload.moveX * 20) / 20;
+      const qy = Math.round(payload.moveY * 20) / 20;
+      const prev = lastGuestInputRef.current;
+      const changed =
+        !prev ||
+        prev.mx !== qx ||
+        prev.my !== qy ||
+        prev.jumpHeld !== payload.jumpHeld ||
+        prev.shootHeld !== payload.shootHeld ||
+        prev.duckHeld !== payload.duckHeld;
+      const active =
+        qx !== 0 || qy !== 0 || payload.jumpHeld || payload.shootHeld || payload.duckHeld;
       const now = performance.now();
-      if (hasEdge || now - guestSendTsRef.current >= 28) {
+      if (hasEdge || changed || (active && now - guestSendTsRef.current >= 180)) {
         guestSendTsRef.current = now;
-        mpClient.sendBattleInput(payload);
+        lastGuestInputRef.current = {
+          mx: qx,
+          my: qy,
+          jumpHeld: payload.jumpHeld,
+          shootHeld: payload.shootHeld,
+          duckHeld: payload.duckHeld,
+        };
+        mpClient.sendBattleInput({ ...payload, moveX: qx, moveY: qy });
       }
       return;
     }
@@ -205,10 +233,11 @@ export const BattleView: React.FC<BattleViewProps> = ({
         setResult(enriched);
       },
     };
-    const engine: BattleEngine | RunGunEngine =
-      stageId === 'run_gun'
-        ? new RunGunEngine(canvas, engineOpts)
-        : new BattleEngine(canvas, {
+    const useSideScrollEngine =
+      stageId === 'tutorial' || stageId === 'run_gun' || stageId === 'run_gun_2';
+    const engine: BattleEngine | RunGunEngine = useSideScrollEngine
+      ? new RunGunEngine(canvas, engineOpts)
+      : new BattleEngine(canvas, {
             ...engineOpts,
             coopActive: netRoleRef.current !== 'local' || coopActiveRef.current,
             p2Inventory: p2OverrideRef.current ?? saveRef.current.p2,
@@ -253,6 +282,8 @@ export const BattleView: React.FC<BattleViewProps> = ({
     window.addEventListener('resize', onResize);
 
     const onKeyDown = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA') return;
       if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Space'].includes(e.code)) {
         e.preventDefault();
       }
@@ -290,6 +321,8 @@ export const BattleView: React.FC<BattleViewProps> = ({
     };
 
     const onKeyUp = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA') return;
       const k = kbRef.current;
       if (e.code === 'ArrowLeft' || e.code === 'KeyA') k.left = false;
       if (e.code === 'ArrowRight' || e.code === 'KeyD') k.right = false;
@@ -562,24 +595,42 @@ export const BattleView: React.FC<BattleViewProps> = ({
                 {hud.tutorialText ?? 'Двигайся влево или вправо'}
               </div>
             </div>
-          ) : stageId === 'run_gun' ? (
-            <div className="ink-panel-sm mx-auto w-full rounded-xl bg-white/95 px-3 py-1.5">
-              <div className="mb-1 flex items-center justify-between text-xs font-extrabold text-[#0e1117]">
-                <span className="truncate">Run & Gun · Монет: {hud.runGunCoins ?? 0}/5</span>
-                <span
-                  className={`font-mono-num text-[11px] whitespace-nowrap ${
-                    hud.pacifistIntact ? 'text-purple-700' : 'text-slate-500'
-                  }`}
-                >
-                  {hud.pacifistIntact ? 'Пацифист: P' : 'Обычный'}
-                </span>
+          ) : stageId === 'run_gun' || stageId === 'run_gun_2' ? (
+            <div className="space-y-1.5">
+              <div className="ink-panel-sm mx-auto w-full rounded-xl bg-white/95 px-3 py-1.5">
+                <div className="mb-1 flex items-center justify-between text-xs font-extrabold text-[#0e1117]">
+                  <span className="truncate">
+                    {stageId === 'run_gun_2' ? 'Run & Gun 2' : 'Run & Gun 1'} · Монет: {hud.runGunCoins ?? 0}/5
+                  </span>
+                  <span
+                    className={`font-mono-num text-[11px] whitespace-nowrap ${
+                      hud.pacifistIntact ? 'text-purple-700' : 'text-slate-500'
+                    }`}
+                  >
+                    {hud.pacifistIntact ? 'Пацифист: P' : 'Обычный'}
+                  </span>
+                </div>
+                <div className="relative h-3 w-full overflow-hidden rounded-full border-2 border-[#0e1117] bg-slate-200">
+                  <div
+                    className="h-full bg-gradient-to-r from-emerald-500 to-purple-500 transition-[width] duration-75"
+                    style={{ width: `${Math.max(0, Math.min(100, hud.runGunProgress ?? 0))}%` }}
+                  />
+                </div>
               </div>
-              <div className="relative h-3 w-full overflow-hidden rounded-full border-2 border-[#0e1117] bg-slate-200">
-                <div
-                  className="h-full bg-gradient-to-r from-emerald-500 to-purple-500 transition-[width] duration-75"
-                  style={{ width: `${Math.max(0, Math.min(100, hud.runGunProgress ?? 0))}%` }}
-                />
-              </div>
+              {hud.miniBossName && hud.miniBossMaxHp && hud.miniBossHp !== undefined && hud.miniBossHp > 0 && (
+                <div className="ink-panel-sm mx-auto w-full rounded-xl bg-amber-50/95 px-3 py-1">
+                  <div className="mb-0.5 flex items-center justify-between text-[11px] font-black text-rose-700">
+                    <span className="truncate">Мини-босс: {hud.miniBossName}</span>
+                    <span className="font-mono-num">{Math.ceil(hud.miniBossHp)}</span>
+                  </div>
+                  <div className="relative h-2.5 w-full overflow-hidden rounded-full border-2 border-[#0e1117] bg-slate-200">
+                    <div
+                      className="h-full bg-gradient-to-r from-orange-500 to-rose-600 transition-[width] duration-75"
+                      style={{ width: `${Math.max(0, Math.min(100, (hud.miniBossHp / hud.miniBossMaxHp) * 100))}%` }}
+                    />
+                  </div>
+                </div>
+              )}
             </div>
           ) : (
             <div className="ink-panel-sm mx-auto w-full rounded-xl bg-white/95 px-3 py-1.5">
@@ -877,15 +928,17 @@ export const BattleView: React.FC<BattleViewProps> = ({
                   </div>
                 ) : (
                   <div className="animate-stat-reveal text-xs font-semibold text-slate-500" style={{ animationDelay: '480ms' }}>
-                    {stageId === 'run_gun'
+                    {stageId === 'run_gun' || stageId === 'run_gun_2'
                       ? 'Все монеты уже собраны'
-                      : 'Монеты даются только за первую победу на Expert (+2)'}
+                      : stageId === 'tutorial'
+                        ? 'Награда за обучение уже получена'
+                        : 'Монеты даются только за первую победу на Expert (+2)'}
                   </div>
                 )}
               </div>
             ) : (
               <div className="animate-stat-reveal text-xs sm:text-sm font-semibold text-slate-600" style={{ animationDelay: '240ms' }}>
-                {stageId === 'run_gun'
+                {stageId === 'run_gun' || stageId === 'run_gun_2'
                   ? `Пройдено ${100 - result.bossHpPercentLeft}% дистанции`
                   : <>У босса осталось <span className="font-mono-num font-extrabold">{result.bossHpPercentLeft}%</span> здоровья</>}
               </div>
@@ -911,6 +964,16 @@ export const BattleView: React.FC<BattleViewProps> = ({
             </div>
           </div>
         </div>
+      )}
+
+      {/* Floating Multiplayer Chat during online battles */}
+      {mpRoomCode && !result && (
+        <MultiplayerChat
+          variant="floating"
+          role={netRole === 'local' ? null : netRole}
+          roomCode={mpRoomCode}
+          floatingClassName={showTouch ? 'top-20 right-3' : 'bottom-4 right-4 safe-pb'}
+        />
       )}
     </div>
   );

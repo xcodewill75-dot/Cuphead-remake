@@ -24,6 +24,7 @@ import { NetMapPos, NetRole } from '../game/netTypes';
 import { isExpertUnlocked } from '../game/storage';
 import { BossId, CharmId, Difficulty, SaveData, WeaponId } from '../game/types';
 import { EquipModal } from './Modals';
+import { MultiplayerChat } from './MultiplayerChat';
 import { TouchControls } from './TouchControls';
 
 interface OverworldViewProps {
@@ -43,7 +44,8 @@ interface OverworldViewProps {
   onEquipWeaponP2?: (id: WeaponId, slot: 'primary' | 'secondary') => void;
   onToggleCharmP2?: (id: CharmId) => void;
   onStartTutorial: () => void;
-  onStartRunGun: () => void;
+  onStartRunGun: (stageId: 'run_gun' | 'run_gun_2') => void;
+  onClaimCornCoins: () => void;
   onStartBoss: (bossId: BossId, difficulty: Difficulty) => void;
   onSailToIsland: (island: 1 | 2) => void;
   onOpenAchievements: () => void;
@@ -69,6 +71,7 @@ export const OverworldView: React.FC<OverworldViewProps> = ({
   onToggleCharmP2,
   onStartTutorial,
   onStartRunGun,
+  onClaimCornCoins,
   onStartBoss,
   onSailToIsland,
   onOpenAchievements,
@@ -86,6 +89,7 @@ export const OverworldView: React.FC<OverworldViewProps> = ({
   const [selectedBossId, setSelectedBossId] = useState<BossId | null>(null);
   const [difficulty, setDifficulty] = useState<Difficulty>('regular');
   const [equipOpen, setEquipOpen] = useState(false);
+  const [cornOpen, setCornOpen] = useState(false);
   const [sailingTo, setSailingTo] = useState<1 | 2 | null>(null);
   const [lockNotice, setLockNotice] = useState<string | null>(null);
 
@@ -118,6 +122,8 @@ export const OverworldView: React.FC<OverworldViewProps> = ({
     };
 
     const onKeyDown = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA') return;
       if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Space'].includes(e.code)) {
         e.preventDefault();
       }
@@ -129,6 +135,8 @@ export const OverworldView: React.FC<OverworldViewProps> = ({
     };
 
     const onKeyUp = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA') return;
       keys.delete(e.code);
       syncKeys();
     };
@@ -162,10 +170,17 @@ export const OverworldView: React.FC<OverworldViewProps> = ({
   }, [mpRoomCode, mpPeerConnected, remoteMapPos, mpRole]);
 
   const openNode = (node: MapNode) => {
+    if (node.locked && node.kind !== 'ship') {
+      setLockNotice(node.lockReason ?? 'Сначала победи предыдущего босса!');
+      window.setTimeout(() => setLockNotice(null), 3000);
+      return;
+    }
     if (node.kind === 'tutorial') {
       onStartTutorial();
+    } else if (node.kind === 'npc') {
+      setCornOpen(true);
     } else if (node.kind === 'run_gun') {
-      onStartRunGun();
+      onStartRunGun(node.id === 'run_gun_2' ? 'run_gun_2' : 'run_gun');
     } else if (node.kind === 'shop') {
       onOpenShop();
     } else if (node.kind === 'ship') {
@@ -192,7 +207,9 @@ export const OverworldView: React.FC<OverworldViewProps> = ({
   // Enter / Space trigger for nearby node
   useEffect(() => {
     const onEnter = (e: KeyboardEvent) => {
-      if (selectedBossId || equipOpen) return;
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+      if (selectedBossId || equipOpen || cornOpen) return;
       if ((e.code === 'Enter' || e.code === 'Space') && nearbyNode) {
         e.preventDefault();
         openNode(nearbyNode);
@@ -205,8 +222,8 @@ export const OverworldView: React.FC<OverworldViewProps> = ({
   // Gamepad walking & A/B controls on overworld map
   const nearbyNodeRef = useRef<MapNode | null>(null);
   nearbyNodeRef.current = nearbyNode;
-  const modalOpenRef = useRef({ boss: Boolean(selectedBossId), equip: equipOpen });
-  modalOpenRef.current = { boss: Boolean(selectedBossId), equip: equipOpen };
+  const modalOpenRef = useRef({ boss: Boolean(selectedBossId), equip: equipOpen, corn: cornOpen });
+  modalOpenRef.current = { boss: Boolean(selectedBossId), equip: equipOpen, corn: cornOpen };
   const openNodeRef = useRef(openNode);
   openNodeRef.current = openNode;
   const selectedBossIdRef = useRef<BossId | null>(null);
@@ -220,11 +237,17 @@ export const OverworldView: React.FC<OverworldViewProps> = ({
     const loop = () => {
       const gp = gamepadReader.poll();
       if (gp.connected && engineRef.current) {
-        if (modalOpenRef.current.boss || modalOpenRef.current.equip) {
+        if (modalOpenRef.current.boss || modalOpenRef.current.equip || modalOpenRef.current.corn) {
           engineRef.current.setMoveVector(0, 0);
           if (gp.backPressed || (modalOpenRef.current.equip && gp.dashPressed)) {
             setSelectedBossId(null);
             setEquipOpen(false);
+            setCornOpen(false);
+          } else if (modalOpenRef.current.corn && gp.confirmPressed) {
+            if (!saveRef.current.stats.cornNpcClaimed) {
+              onClaimCornCoins();
+            }
+            setCornOpen(false);
           } else if (modalOpenRef.current.boss && selectedBossIdRef.current) {
             if (gp.leftPressed || gp.rightPressed) {
               const unlocked = isExpertUnlocked(saveRef.current, selectedBossIdRef.current);
@@ -265,7 +288,7 @@ export const OverworldView: React.FC<OverworldViewProps> = ({
   }, []);
 
   const handleCanvasPointer = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    if (!engineRef.current || selectedBossId || equipOpen) return;
+    if (!engineRef.current || selectedBossId || equipOpen || cornOpen) return;
     const direct = engineRef.current.walkToClientPoint(e.clientX, e.clientY);
     if (direct) openNode(direct);
   };
@@ -419,47 +442,53 @@ export const OverworldView: React.FC<OverworldViewProps> = ({
       )}
 
       {/* Floating Proximity Action Button */}
-      {nearbyNode && !selectedBossId && !equipOpen && !sailingTo && (
+      {nearbyNode && !selectedBossId && !equipOpen && !cornOpen && !sailingTo && (
         <div className="pointer-events-auto fixed bottom-6 left-1/2 z-20 -translate-x-1/2 safe-pb">
           <button
             type="button"
             onClick={() => openNode(nearbyNode)}
             className={`ink-btn animate-pop-in flex min-h-[54px] items-center gap-2.5 rounded-2xl px-6 py-3 text-base font-extrabold whitespace-nowrap ${
-              nearbyNode.kind === 'ship'
-                ? nearbyNode.locked
-                  ? 'bg-slate-600 text-white'
-                  : 'bg-amber-400 text-[#0e1117]'
-                : 'bg-[#ff4d4f] text-white'
+              nearbyNode.locked
+                ? 'bg-slate-600 text-white'
+                : nearbyNode.kind === 'ship' || nearbyNode.kind === 'npc'
+                  ? 'bg-amber-400 text-[#0e1117]'
+                  : 'bg-[#ff4d4f] text-white'
             }`}
           >
-            {nearbyNode.kind === 'tutorial' ? (
+            {nearbyNode.locked ? (
+              <Lock className="h-5 w-5" />
+            ) : nearbyNode.kind === 'tutorial' ? (
               <Target className="h-5 w-5" />
+            ) : nearbyNode.kind === 'npc' ? (
+              <Sparkles className="h-5 w-5" />
             ) : nearbyNode.kind === 'run_gun' ? (
               <Flag className="h-5 w-5" />
             ) : nearbyNode.kind === 'shop' ? (
               <ShoppingBag className="h-5 w-5" />
             ) : nearbyNode.kind === 'ship' ? (
-              nearbyNode.locked ? <Lock className="h-5 w-5" /> : <Anchor className="h-5 w-5" />
+              <Anchor className="h-5 w-5" />
             ) : (
               <Play className="h-5 w-5 fill-current" />
             )}
             <span>
-              {nearbyNode.kind === 'boss'
-                ? `Бой: ${nearbyNode.label}`
-                : nearbyNode.kind === 'ship'
-                  ? nearbyNode.locked
-                    ? `${nearbyNode.label} · Закрыто`
-                    : nearbyNode.targetIsland === 2
-                      ? 'Отплыть на 2 остров'
-                      : 'Вернуться на 1 остров'
-                  : nearbyNode.label}
+              {nearbyNode.locked
+                ? `${nearbyNode.label} · Закрыто`
+                : nearbyNode.kind === 'boss'
+                  ? `Бой: ${nearbyNode.label}`
+                  : nearbyNode.kind === 'npc'
+                    ? `Поговорить: ${nearbyNode.label}`
+                    : nearbyNode.kind === 'ship'
+                      ? nearbyNode.targetIsland === 2
+                        ? 'Отплыть на 2 остров'
+                        : 'Вернуться на 1 остров'
+                      : nearbyNode.label}
             </span>
           </button>
         </div>
       )}
 
       {/* Optional Mobile Joystick on Map */}
-      {showTouch && !selectedBossId && !equipOpen && (
+      {showTouch && !selectedBossId && !equipOpen && !cornOpen && (
         <TouchControls
           mode="map"
           onVector={(x, y) => engineRef.current?.setMoveVector(x, y)}
@@ -606,6 +635,75 @@ export const OverworldView: React.FC<OverworldViewProps> = ({
         />
       )}
 
+      {/* Corn NPC Dialogue Modal (+3 coins gift!) */}
+      {cornOpen && (
+        <div
+          className="fixed inset-0 z-40 flex items-center justify-center bg-[#0e1525]/65 p-4 backdrop-blur-sm"
+          onClick={() => setCornOpen(false)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="ink-panel animate-pop-in relative w-full max-w-md rounded-3xl bg-amber-50 p-5 text-center space-y-4"
+          >
+            <button
+              type="button"
+              onClick={() => setCornOpen(false)}
+              aria-label="Закрыть"
+              className="ink-btn absolute right-3 top-3 flex h-9 w-9 items-center justify-center rounded-xl bg-white text-[#0e1117]"
+            >
+              <X className="h-4 w-4" />
+            </button>
+
+            <div className="mx-auto flex h-20 w-20 items-center justify-center rounded-2xl border-[3px] border-[#0e1117] bg-emerald-500 shadow-[0_4px_0_#0e1117]">
+              <svg viewBox="0 0 80 80" className="h-16 w-16">
+                <path d="M18 68 Q12 36 30 24 L50 24 Q68 36 62 68 Z" fill="#16a34a" stroke="#0e1117" strokeWidth="4" />
+                <ellipse cx="40" cy="36" rx="16" ry="25" fill="#facc15" stroke="#0e1117" strokeWidth="4" />
+                <circle cx="34" cy="31" r="4.5" fill="#fff" stroke="#0e1117" strokeWidth="2.5" />
+                <circle cx="46" cy="31" r="4.5" fill="#fff" stroke="#0e1117" strokeWidth="2.5" />
+                <circle cx="35" cy="31" r="2" fill="#0e1117" />
+                <circle cx="47" cy="31" r="2" fill="#0e1117" />
+                <path d="M33 41 Q40 48 47 41" fill="none" stroke="#0e1117" strokeWidth="3.5" strokeLinecap="round" />
+              </svg>
+            </div>
+
+            <div>
+              <div className="text-xs font-black uppercase tracking-wider text-amber-700">
+                Жительница острова
+              </div>
+              <h2 className="font-display text-2xl font-black text-[#0e1117]">Мисс Кукуруза</h2>
+            </div>
+
+            <div className="rounded-2xl border-[2.5px] border-[#0e1117] bg-white p-3.5 text-sm font-semibold text-slate-700 leading-relaxed">
+              {!save.stats.cornNpcClaimed
+                ? '«Привет, смельчак! Вижу, ты только начал путь и карманы пусты. Держи от меня 3 золотые монеты — загляни в Лавку Кролика и купи новое оружие перед боем с Вольт-Дивой!»'
+                : '«Совет дня: прыгай ещё раз по розовым атакам, чтобы заряжать карты EX. А когда одолеешь босса — на карте откроется дорога к следующему!»'}
+            </div>
+
+            {!save.stats.cornNpcClaimed ? (
+              <button
+                type="button"
+                onClick={() => {
+                  onClaimCornCoins();
+                  setCornOpen(false);
+                }}
+                className="ink-btn flex min-h-[52px] w-full items-center justify-center gap-2 rounded-2xl bg-amber-400 px-5 py-3 text-base font-extrabold text-[#0e1117]"
+              >
+                <Coins className="h-5 w-5" />
+                <span>Забрать +3 монеты</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setCornOpen(false)}
+                className="ink-btn flex min-h-[48px] w-full items-center justify-center rounded-2xl bg-emerald-400 px-5 py-2.5 text-sm font-extrabold text-[#0e1117]"
+              >
+                Спасибо, до встречи!
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
       {/* Smooth Sailing Transition Overlay */}
       {sailingTo && (
         <div className="fixed inset-0 z-50 flex flex-col items-center justify-center gap-3 bg-[#0e1525]/95 text-white backdrop-blur-sm animate-pop-in">
@@ -614,6 +712,16 @@ export const OverworldView: React.FC<OverworldViewProps> = ({
             {sailingTo === 2 ? 'Плывём на 2 остров…' : 'Возвращаемся на 1 остров…'}
           </p>
         </div>
+      )}
+
+      {/* Floating Multiplayer Chat */}
+      {mpRoomCode && !sailingTo && (
+        <MultiplayerChat
+          variant="floating"
+          role={mpRole}
+          roomCode={mpRoomCode}
+          floatingClassName="bottom-4 right-4 safe-pb"
+        />
       )}
     </div>
   );
