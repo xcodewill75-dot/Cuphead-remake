@@ -9,6 +9,7 @@ type MusicTrack =
   | 'chrono_titan'
   | 'nitro_kraken'
   | 'astra_sphinx'
+  | 'sky_baron'
   | 'neon_clown'
   | 'magma_golem'
   | 'vortex_bird'
@@ -27,6 +28,7 @@ const TRACK_URLS: Record<Exclude<MusicTrack, 'none'>, string> = {
   chrono_titan: audioPath('assets/aistudio/07_-botanic-panic_6e53565f.mp3'),
   nitro_kraken: audioPath('assets/aistudio/07_-botanic-panic_6e53565f.mp3'),
   astra_sphinx: audioPath('assets/aistudio/07_-botanic-panic_6e53565f.mp3'),
+  sky_baron: audioPath('assets/aistudio/07_-botanic-panic_6e53565f.mp3'),
   neon_clown: audioPath('assets/aistudio/07_-botanic-panic_6e53565f.mp3'),
   magma_golem: audioPath('assets/aistudio/07_-botanic-panic_6e53565f.mp3'),
   vortex_bird: audioPath('assets/aistudio/07_-botanic-panic_6e53565f.mp3'),

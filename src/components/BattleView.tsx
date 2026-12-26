@@ -63,8 +63,10 @@ export const BattleView: React.FC<BattleViewProps> = ({
   const [hud, setHud] = useState<BattleHudSnapshot>({
     stageId,
     difficulty,
-    playerHp: save.equippedCharm === 'extra_heart' ? 4 : 3,
-    playerMaxHp: save.equippedCharm === 'extra_heart' ? 4 : 3,
+    playerHp:
+      save.equippedCharm === 'extra_heart' || save.equippedCharm === 'astral_cookie' ? 4 : 3,
+    playerMaxHp:
+      save.equippedCharm === 'extra_heart' || save.equippedCharm === 'astral_cookie' ? 4 : 3,
     exCharge: 0,
     activeWeapon: save.equippedPrimary,
     secondaryWeapon: save.equippedSecondary,
@@ -387,7 +389,13 @@ export const BattleView: React.FC<BattleViewProps> = ({
       {/* Subtle desktop keybind hint */}
       {!showTouch && !result && !paused && (
         <div className="pointer-events-none fixed bottom-3 left-1/2 z-10 hidden -translate-x-1/2 md:block rounded-lg bg-[#0e1117]/65 px-3 py-1 text-[11px] font-medium text-white/90">
-          WASD/Стрелки · Z огонь · Space/X прыжок и пари · Shift рывок · V/E супер · Q смена оружия
+          {stageId === 'sky_baron'
+            ? save.equippedCharm === 'astral_cookie'
+              ? 'WASD/Стрелки полёт · Z огонь · Shift бочка-пари · V/E авиабомба'
+              : 'WASD/Стрелки полёт · Z огонь · Shift уклонение · V/E авиабомба'
+            : save.equippedCharm === 'astral_cookie'
+              ? 'WASD/Стрелки · Z огонь · Space 2× прыжок · Shift рывок-пари · V/E супер · Q смена оружия'
+              : 'WASD/Стрелки · Z огонь · Space/X прыжок и пари · Shift рывок · V/E супер · Q смена оружия'}
         </div>
       )}
 

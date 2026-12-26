@@ -34,6 +34,10 @@ const PORTRAIT_METAL_DRAGON = svgUri(
   `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 240"><defs><linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#0f172a"/><stop offset="0.55" stop-color="#334155"/><stop offset="1" stop-color="#dc2626"/></linearGradient></defs><rect width="240" height="240" fill="url(#bg)"/><path d="M62 72 L38 22 L92 58 Z" fill="#94a3b8" stroke="#0e1117" stroke-width="8" stroke-linejoin="round"/><path d="M178 72 L202 22 L148 58 Z" fill="#94a3b8" stroke="#0e1117" stroke-width="8" stroke-linejoin="round"/><path d="M48 118 L76 62 L164 62 L192 118 L174 196 L66 196 Z" fill="#cbd5e1" stroke="#0e1117" stroke-width="10" stroke-linejoin="round"/><rect x="64" y="102" width="112" height="32" rx="10" fill="#0f172a" stroke="#0e1117" stroke-width="6"/><polygon points="78,112 112,118 82,126" fill="#ef4444"/><polygon points="162,112 128,118 158,126" fill="#ef4444"/><path d="M78 164 L162 164" stroke="#f97316" stroke-width="14" stroke-linecap="round"/><path d="M78 164 L162 164" stroke="#0e1117" stroke-width="5" stroke-dasharray="16 10"/></svg>`
 );
 
+const PORTRAIT_SKY_BARON = svgUri(
+  `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 240"><defs><linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#0284c7"/><stop offset="1" stop-color="#bae6fd"/></linearGradient></defs><rect width="240" height="240" fill="url(#bg)"/><path d="M22 112 L218 112" stroke="#f8fafc" stroke-width="18" stroke-linecap="round" opacity="0.6"/><ellipse cx="122" cy="134" rx="74" ry="44" fill="#dc2626" stroke="#0e1117" stroke-width="10"/><rect x="38" y="88" width="166" height="22" rx="10" fill="#991b1b" stroke="#0e1117" stroke-width="8"/><circle cx="118" cy="116" r="24" fill="#facc15" stroke="#0e1117" stroke-width="8"/><rect x="94" y="102" width="48" height="22" rx="9" fill="#0f172a" stroke="#0e1117" stroke-width="5"/><circle cx="108" cy="113" r="6" fill="#38bdf8"/><circle cx="128" cy="113" r="6" fill="#38bdf8"/><line x1="184" y1="90" x2="184" y2="178" stroke="#f8fafc" stroke-width="10" stroke-linecap="round"/></svg>`
+);
+
 export const ASSETS = {
   titleBg: assetPath('src/assets/images/hero_title_bg_1798240560748.jpg'),
   shopKeeper: assetPath('src/assets/images/shop_keeper_portrait_1798240562536.jpg'),
@@ -155,6 +159,15 @@ export const WEAPONS: WeaponDef[] = [
 
 export const CHARMS: CharmDef[] = [
   {
+    id: 'astral_cookie',
+    name: 'Астральная печенька',
+    shortTag: 'Новый герой · 4 HP',
+    description: 'Играешь за нового героя: 4 HP, двойной прыжок и парирование на кнопку рывка!',
+    price: 4,
+    color: '#f59e0b',
+    accent: '#fef08a',
+  },
+  {
     id: 'extra_heart',
     name: 'Экстра-сердце',
     shortTag: '+1 HP',
@@ -261,6 +274,24 @@ export const BOSSES: BossDef[] = [
     baseHp: 2350,
     rewardCoins: { simple: 5, regular: 8, expert: 12 },
     mapPos: { x: 0.74, y: 0.44 },
+  },
+  {
+    id: 'sky_baron',
+    island: 1,
+    isPlane: true,
+    name: 'Небесный Барон',
+    arenaName: 'Полёт над облаками',
+    subtitle: 'Бой на самолёте · Биплан → Дирижабль → Меха-джет',
+    portrait: PORTRAIT_SKY_BARON,
+    primaryColor: '#dc2626',
+    secondaryColor: '#facc15',
+    skyTop: '#0284c7',
+    skyBottom: '#bae6fd',
+    floorColor: '#e0f2fe',
+    floorAccent: '#facc15',
+    baseHp: 1900,
+    rewardCoins: { simple: 4, regular: 6, expert: 9 },
+    mapPos: { x: 0.34, y: 0.69 },
   },
 
   // ── Island 2 ──────────────────────────────────────────
@@ -475,7 +506,7 @@ export function getBoss(id: BossId): BossDef {
 }
 
 export const BOSS_IDS: BossId[] = BOSSES.map((b) => b.id);
-export const ISLAND1_BOSS_IDS: BossId[] = BOSSES.filter((b) => b.island === 1).map((b) => b.id);
+export const ISLAND1_BOSS_IDS: BossId[] = BOSSES.filter((b) => b.island === 1 && !b.isPlane).map((b) => b.id);
 export const ISLAND2_BOSS_IDS: BossId[] = BOSSES.filter((b) => b.island === 2).map((b) => b.id);
 
 export function isIsland2Unlocked(save: SaveData): boolean {

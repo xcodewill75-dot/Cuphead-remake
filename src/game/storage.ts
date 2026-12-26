@@ -26,6 +26,7 @@ export function createDefaultSave(): SaveData {
       chrono_titan: EMPTY_RECORD(),
       nitro_kraken: EMPTY_RECORD(),
       astra_sphinx: EMPTY_RECORD(),
+      sky_baron: EMPTY_RECORD(),
       neon_clown: EMPTY_RECORD(),
       magma_golem: EMPTY_RECORD(),
       vortex_bird: EMPTY_RECORD(),

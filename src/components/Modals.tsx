@@ -503,18 +503,26 @@ export const EquipModal: React.FC<EquipModalProps> = ({
                   className="ink-panel-sm flex items-center justify-between gap-2.5 rounded-2xl bg-white p-3"
                 >
                   <div className="flex items-center gap-3 min-w-0">
-                    <div
-                      className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border-[2.5px] border-[#0e1117]"
-                      style={{ backgroundColor: c.color }}
-                    >
-                      <Shield className="h-5 w-5 text-white" />
-                    </div>
-                    <div className="min-w-0">
-                      <div className="text-sm font-extrabold text-[#0e1117] truncate">
-                        {c.name}
+                      <div
+                        className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border-[2.5px] border-[#0e1117]"
+                        style={{ backgroundColor: c.color }}
+                      >
+                        {c.id === 'astral_cookie' ? (
+                          <Sparkles className="h-5 w-5 text-white" />
+                        ) : (
+                          <Shield className="h-5 w-5 text-white" />
+                        )}
                       </div>
-                      <div className="text-xs text-slate-500">{c.shortTag}</div>
-                    </div>
+                      <div className="min-w-0">
+                        <div className="text-sm font-extrabold text-[#0e1117] truncate">
+                          {c.name}
+                        </div>
+                        <div className="text-xs text-slate-500">
+                          {c.id === 'astral_cookie'
+                            ? 'Персонаж · 4 HP · 2× прыжок · Пари на рывок'
+                            : c.shortTag}
+                        </div>
+                      </div>
                   </div>
                   <button
                     type="button"

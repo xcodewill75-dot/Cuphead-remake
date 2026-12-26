@@ -55,7 +55,7 @@ interface EnemyBullet {
   radius: number;
   color: string;
   parryable: boolean;
-  kind: 'orb' | 'note' | 'gear' | 'buoy' | 'star' | 'wave' | 'ring' | 'homing' | 'laser_warn' | 'laser_beam' | 'fist' | 'flame' | 'ember_orb' | 'feather';
+  kind: 'orb' | 'note' | 'gear' | 'buoy' | 'star' | 'wave' | 'ring' | 'homing' | 'laser_warn' | 'laser_beam' | 'fist' | 'flame' | 'ember_orb' | 'feather' | 'mine' | 'parachute';
   life: number;
   maxLife: number;
   angle?: number;
@@ -129,6 +129,10 @@ export class BattleEngine {
   private ducking = false;
   private coyoteTimer = 0;
   private jumpBuffer = 0;
+  private airJumpsLeft = 0;
+  private isPlane = false;
+  private isChalice = false;
+  private planeTilt = 0;
   private dashTimer = 0;
   private dashCd = 0;
   private invulnTimer = 0;
@@ -218,7 +222,9 @@ export class BattleEngine {
     this.opts = opts;
     this.activeWeapon = opts.primaryWeapon;
 
-    this.maxHp = opts.equippedCharm === 'extra_heart' ? 4 : 3;
+    this.isPlane = opts.stageId === 'sky_baron';
+    this.isChalice = opts.equippedCharm === 'astral_cookie';
+    this.maxHp = opts.equippedCharm === 'extra_heart' || this.isChalice ? 4 : 3;
     this.hp = this.maxHp;
 
     const meta = DIFFICULTY_META[opts.difficulty];
@@ -313,6 +319,15 @@ export class BattleEngine {
           { x: 600, y: 450, w: 165, baseX: 600, baseY: 450, ampX: 40, ampY: 16, spd: 1.35, phase: 4.2 },
           { x: 240, y: 280, w: 155, baseX: 240, baseY: 280, ampX: 45, ampY: 12, spd: 1.0, phase: 1.1 },
         ];
+      } else if (opts.stageId === 'sky_baron') {
+        this.px = 230;
+        this.py = 360;
+        this.onGround = false;
+        this.bBaseX = 960;
+        this.bBaseY = 340;
+        this.bx = this.bBaseX;
+        this.by = this.bBaseY;
+        this.platforms = [];
       } else {
         this.platforms = [
           { x: 210, y: 460, w: 165 },
@@ -320,7 +335,14 @@ export class BattleEngine {
           { x: 270, y: 300, w: 150 },
         ];
       }
-      this.setBanner(opts.stageId === 'metal_dragon' ? 'ФИНАЛЬНЫЙ БОСС!' : 'ГОТОВЬСЯ! В БОЙ!', 1.7);
+      this.setBanner(
+        opts.stageId === 'metal_dragon'
+          ? 'ФИНАЛЬНЫЙ БОСС!'
+          : opts.stageId === 'sky_baron'
+            ? 'ВОЗДУШНЫЙ БОЙ!'
+            : 'ГОТОВЬСЯ! В БОЙ!',
+        1.7
+      );
     }
 
     for (let i = 0; i < 6; i++) {
@@ -539,6 +561,115 @@ export class BattleEngine {
     const mx = Math.abs(this.input.moveX) > 0.14 ? this.input.moveX : 0;
     const my = Math.abs(this.input.moveY) > 0.14 ? this.input.moveY : 0;
 
+    if (this.isPlane) {
+      // Airplane boss free 2D flight mode
+      this.facing = 1;
+      this.aimX = 1;
+      this.aimY = 0;
+      this.ducking = false;
+      this.onGround = false;
+
+      if (this.dashCd > 0) this.dashCd -= dt;
+      if (this.invulnTimer > 0) this.invulnTimer -= dt;
+      if (this.fireCd > 0) this.fireCd -= dt;
+      if (this.muzzleFlash > 0) this.muzzleFlash -= dt;
+      if (this.parryFlash > 0) this.parryFlash -= dt;
+      if (this.hurtRecoil > 0) this.hurtRecoil = Math.max(0, this.hurtRecoil - dt * 4);
+      if (this.shootRecoil > 0) this.shootRecoil = Math.max(0, this.shootRecoil - dt * 8);
+      this.blinkTimer -= dt;
+      if (this.blinkTimer < -0.14) this.blinkTimer = 2.4 + Math.random() * 2.2;
+
+      if (edges.jump && !this.isChalice) {
+        this.tryParry(true);
+      }
+
+      if (edges.dash && this.dashCd <= 0 && this.dashTimer <= 0) {
+        this.dashTimer = DASH_DURATION;
+        this.dashCd = DASH_COOLDOWN * 0.9;
+        arcadeAudio.dash();
+        if (this.isChalice) {
+          this.parryFlash = 0.28;
+          this.tryParry(true);
+          this.spawnBurst(this.px, this.py, 10, '#ff2e97');
+        } else if (this.opts.equippedCharm === 'smoke_dash') {
+          this.invulnTimer = Math.max(this.invulnTimer, DASH_DURATION + 0.1);
+          this.spawnSmokePuff(this.px, this.py, 8);
+        } else {
+          this.spawnBurst(this.px, this.py, 8, '#38bdf8');
+        }
+      }
+
+      if (this.dashTimer > 0) {
+        this.dashTimer -= dt;
+        const dirLen = Math.hypot(mx, my);
+        const dx = dirLen > 0.2 ? mx / dirLen : 1;
+        const dy = dirLen > 0.2 ? my / dirLen : 0;
+        this.pvx = dx * 860;
+        this.pvy = dy * 640;
+        this.afterimages.push({
+          x: this.px,
+          y: this.py + 34,
+          facing: 1,
+          life: 0.18,
+          smoke: this.opts.equippedCharm === 'smoke_dash',
+        });
+        if (this.isChalice) {
+          this.tryParry(true);
+        }
+        if (this.opts.equippedCharm === 'smoke_dash') {
+          this.invulnTimer = Math.max(this.invulnTimer, 0.06);
+        }
+      } else {
+        this.pvx = mx * 490;
+        this.pvy = my * 460;
+      }
+
+      this.px = Math.max(66, Math.min(ARENA_W - 210, this.px + this.pvx * dt));
+      this.py = Math.max(70, Math.min(ARENA_H - 72, this.py + this.pvy * dt));
+      this.planeTilt += (Math.max(-0.34, Math.min(0.34, this.pvy / 1100)) - this.planeTilt) * Math.min(1, dt * 14);
+
+      if (this.opts.equippedCharm === 'auto_parry') {
+        this.tryParry(false);
+      }
+
+      // Plane EX rocket
+      if (edges.ex && this.exCharge >= 100) {
+        this.fireExSpecial();
+      }
+
+      // Rapid plane nose cannon
+      const shouldShoot = this.input.shootHeld || this.opts.autoFire;
+      if (shouldShoot && this.fireCd <= 0) {
+        this.fireCd = 0.095;
+        this.muzzleFlash = 0.05;
+        this.shootRecoil = 1;
+        arcadeAudio.shoot(1.12);
+        const w = getWeapon(this.activeWeapon);
+        const col = this.isChalice ? '#fbbf24' : w.color;
+        for (const oy of [-9, 9]) {
+          this.playerBullets.push({
+            x: this.px + 48,
+            y: this.py + oy,
+            vx: 1180,
+            vy: oy * 0.4,
+            radius: 7.5,
+            damage: 11.5,
+            color: col,
+            accent: '#ffffff',
+            weapon: 'peashooter',
+            life: 1.2,
+            maxLife: 1.2,
+          });
+        }
+      }
+
+      for (let i = this.afterimages.length - 1; i >= 0; i--) {
+        this.afterimages[i].life -= dt;
+        if (this.afterimages[i].life <= 0) this.afterimages.splice(i, 1);
+      }
+      return;
+    }
+
     if (mx > 0.14) this.facing = 1;
     else if (mx < -0.14) this.facing = -1;
 
@@ -576,24 +707,43 @@ export class BattleEngine {
     this.squashY += (1 - this.squashY) * Math.min(1, dt * 16);
 
     // Coyote time & jump buffer
-    if (this.onGround) this.coyoteTimer = 0.1;
-    else this.coyoteTimer = Math.max(0, this.coyoteTimer - dt);
+    if (this.onGround) {
+      this.coyoteTimer = 0.1;
+      this.airJumpsLeft = this.isChalice ? 1 : 0;
+    } else {
+      this.coyoteTimer = Math.max(0, this.coyoteTimer - dt);
+    }
 
     if (edges.jump) {
       this.jumpBuffer = 0.12;
       if (!this.onGround) {
-        this.tryParry(true);
+        if (this.isChalice) {
+          // Astral Cookie Double Jump! (First jump -780, second jump -640 -> higher combined apex than hero's -900!)
+          if (this.coyoteTimer <= 0 && this.airJumpsLeft > 0) {
+            this.airJumpsLeft -= 1;
+            this.pvy = -640;
+            this.jumpBuffer = 0;
+            this.squashX = 0.72;
+            this.squashY = 1.32;
+            arcadeAudio.jump();
+            this.spawnRing(this.px, this.py - 16, '#fbbf24');
+            this.spawnBurst(this.px, this.py - 12, 8, '#fef08a');
+            this.tutJumped = true;
+          }
+        } else {
+          this.tryParry(true);
+        }
       }
     } else {
       this.jumpBuffer = Math.max(0, this.jumpBuffer - dt);
     }
 
     // Auto-parry charm or generous airborne parry when touching pink
-    if (!this.onGround && (this.opts.equippedCharm === 'auto_parry' || this.parryFlash > 0)) {
+    if (!this.onGround && (this.opts.equippedCharm === 'auto_parry' || (!this.isChalice && this.parryFlash > 0))) {
       this.tryParry(false);
     }
 
-    // Dash
+    // Dash (triggers Parry-Dash for Astral Cookie heroine!)
     if (edges.dash && this.dashCd <= 0 && this.dashTimer <= 0) {
       this.dashTimer = DASH_DURATION;
       this.dashCd = DASH_COOLDOWN;
@@ -602,7 +752,11 @@ export class BattleEngine {
       this.squashY = 0.72;
       arcadeAudio.dash();
       this.tutDashed = true;
-      if (this.opts.equippedCharm === 'smoke_dash') {
+      if (this.isChalice) {
+        this.parryFlash = 0.28;
+        this.tryParry(true);
+        this.spawnBurst(this.px, this.py - 32, 10, '#ff2e97');
+      } else if (this.opts.equippedCharm === 'smoke_dash') {
         this.invulnTimer = Math.max(this.invulnTimer, DASH_DURATION + 0.08);
         this.spawnSmokePuff(this.px, this.py - 34, 8);
       } else {
@@ -616,6 +770,9 @@ export class BattleEngine {
       this.pvy = 0;
       const isSmoke = this.opts.equippedCharm === 'smoke_dash';
       this.afterimages.push({ x: this.px, y: this.py, facing: this.facing, life: 0.2, smoke: isSmoke });
+      if (this.isChalice) {
+        this.tryParry(true);
+      }
       if (isSmoke) {
         this.invulnTimer = Math.max(this.invulnTimer, 0.06);
         this.spawnSmokePuff(this.px - this.facing * 10, this.py - 32 + (Math.random() - 0.5) * 28, 2);
@@ -632,7 +789,8 @@ export class BattleEngine {
           this.coyoteTimer = 0;
           this.jumpBuffer = 0;
         } else {
-          this.pvy = JUMP_VEL;
+          // Astral Cookie first jump slightly smaller (-780 vs -900); double jump carries higher!
+          this.pvy = this.isChalice ? -780 : JUMP_VEL;
           this.onGround = false;
           this.coyoteTimer = 0;
           this.jumpBuffer = 0;
@@ -883,6 +1041,7 @@ export class BattleEngine {
 
   private fireExSpecial(): void {
     const isSuperNova = this.exCharge >= 500;
+    const exBaseY = this.isPlane ? this.py : this.py - 36;
     if (isSuperNova) {
       this.exCharge = 0;
       this.setBanner('ГИПЕР-ЛУЧ!', 1.0);
@@ -893,7 +1052,7 @@ export class BattleEngine {
       for (let i = -2; i <= 2; i++) {
         this.playerBullets.push({
           x: this.px + 30,
-          y: this.py - 36 + i * 24,
+          y: exBaseY + i * 24,
           vx: this.facing * 1250,
           vy: i * 40,
           radius: 26,
@@ -914,12 +1073,12 @@ export class BattleEngine {
       const w = getWeapon(this.activeWeapon);
       this.playerBullets.push({
         x: this.px + this.aimX * 36,
-        y: this.py - 36 + this.aimY * 24,
-        vx: this.aimX * 820,
+        y: exBaseY + this.aimY * 24,
+        vx: this.aimX * (this.isPlane ? 980 : 820),
         vy: this.aimY * 820,
         radius: 28,
         damage: 86,
-        color: w.color,
+        color: this.isPlane ? '#facc15' : w.color,
         accent: '#ffffff',
         weapon: this.activeWeapon,
         life: 1.6,
@@ -927,7 +1086,7 @@ export class BattleEngine {
         isEx: true,
         pierce: true,
       });
-      this.spawnBurst(this.px, this.py - 36, 12, '#facc15');
+      this.spawnBurst(this.px, exBaseY, 12, '#facc15');
     }
     this.exUsed += 1;
     this.pvx = -this.aimX * 260;
@@ -937,18 +1096,24 @@ export class BattleEngine {
 
   private tryParry(explicitPress: boolean): boolean {
     const cx = this.px;
-    const cy = this.py - 34;
+    const cy = this.isPlane ? this.py : this.py - 34;
+    const bonus = explicitPress ? (this.isChalice ? 26 : 18) : 0;
     for (let i = this.enemyBullets.length - 1; i >= 0; i--) {
       const b = this.enemyBullets[i];
       if (!b.parryable || b.parried) continue;
       const dist = Math.hypot(b.x - cx, b.y - cy);
-      if (dist <= b.radius + PARRY_RADIUS + (explicitPress ? 18 : 0)) {
+      if (dist <= b.radius + PARRY_RADIUS + bonus) {
         b.parried = true;
         b.life = 0;
-        this.pvy = JUMP_VEL * 0.92;
+        if (this.isPlane) {
+          this.invulnTimer = Math.max(this.invulnTimer, 0.22);
+        } else {
+          this.pvy = this.isChalice ? -540 : JUMP_VEL * 0.92;
+          if (this.isChalice) this.airJumpsLeft = 1;
+        }
         this.exCharge = Math.min(500, this.exCharge + 100);
         this.parries += 1;
-        this.parryFlash = 0.24;
+        this.parryFlash = 0.26;
         this.hitstop = 0.07;
         this.shakeMag = 6;
         this.tutParried = true;
@@ -1079,17 +1244,31 @@ export class BattleEngine {
     } else if (this.opts.stageId === 'metal_dragon') {
       this.bx = this.bBaseX + Math.sin(this.bossAnim * 0.9 * sway) * 44;
       this.by = this.bBaseY + Math.sin(this.bossAnim * 1.65 * sway) * (this.bossPhase === 3 ? 65 : 42);
+    } else if (this.opts.stageId === 'sky_baron') {
+      if (this.bossPhase === 1) {
+        this.bx = this.bBaseX + Math.sin(this.bossAnim * 1.1) * 70;
+        this.by = 330 + Math.sin(this.bossAnim * 2.1) * 145;
+      } else if (this.bossPhase === 2) {
+        // Armored Storm Zeppelin floats menacingly across upper/mid sky
+        this.bx = 945 + Math.sin(this.bossAnim * 0.65) * 65;
+        this.by = 325 + Math.cos(this.bossAnim * 1.25) * 110;
+      } else {
+        // Jet-Mech Ace darts aggressively!
+        this.bx = 950 + Math.cos(this.bossAnim * 2.1) * 85;
+        this.by = 340 + Math.sin(this.bossAnim * 2.9) * 165;
+      }
     } else {
       this.bx = this.bBaseX + Math.cos(this.bossAnim * 1.2 * sway) * 65;
       this.by = this.bBaseY + Math.sin(this.bossAnim * 2.0 * sway) * 80;
     }
 
     // Explicit boss body contact damage (smoke dash passes cleanly through!)
-    const bossHitRadius = this.opts.stageId === 'metal_dragon' ? 92 : 76;
+    const bossHitRadius = this.opts.stageId === 'metal_dragon' ? 92 : this.opts.stageId === 'sky_baron' && this.bossPhase === 2 ? 105 : 76;
     const smokeDashImmune = this.dashTimer > 0 && this.opts.equippedCharm === 'smoke_dash';
+    const playerCy = this.isPlane ? this.py : this.py - (this.ducking ? 22 : 34);
     if (
       !smokeDashImmune &&
-      Math.hypot(this.px - this.bx, this.py - (this.ducking ? 22 : 34) - this.by) <= bossHitRadius + 16
+      Math.hypot(this.px - this.bx, playerCy - this.by) <= bossHitRadius + 16
     ) {
       this.damagePlayer();
     }
@@ -1104,6 +1283,211 @@ export class BattleEngine {
     const p = this.bossPhase;
     const isExpert = this.opts.difficulty === 'expert';
     this.bossPatternIdx = (this.bossPatternIdx + 1) % 3;
+
+    if (this.opts.stageId === 'sky_baron') {
+      if (p === 1) {
+        // Phase 1: Red Biplane — blue whistling bullet fan + pink wing-flag star
+        if (this.bossPatternIdx === 0) {
+          const count = isExpert ? 5 : 4;
+          const mid = Math.floor(count / 2);
+          for (let i = 0; i < count; i++) {
+            const ang = Math.PI + (i - (count - 1) / 2) * 0.22;
+            const isPink = i === mid;
+            this.enemyBullets.push({
+              x: this.bx - 56,
+              y: this.by,
+              vx: Math.cos(ang) * 390 * speed,
+              vy: Math.sin(ang) * 390 * speed,
+              radius: isPink ? 18 : 13,
+              color: isPink ? '#ff2e97' : '#38bdf8',
+              parryable: isPink,
+              kind: isPink ? 'star' : 'orb',
+              life: 4.5,
+              maxLife: 4.5,
+              angle: 0,
+            });
+          }
+          this.bossAttackTimer = isExpert ? 1.05 : 1.38;
+        } else if (this.bossPatternIdx === 1) {
+          // Aimed biplane machine-gun burst with trailing pink parry star
+          const ang = Math.atan2(this.py - this.by, this.px - this.bx);
+          for (let i = 0; i < 3; i++) {
+            const isPink = i === 2;
+            this.enemyBullets.push({
+              x: this.bx - 60 + i * 28,
+              y: this.by + (i - 1) * 14,
+              vx: Math.cos(ang) * (470 - i * 35) * speed,
+              vy: Math.sin(ang) * (470 - i * 35) * speed,
+              radius: isPink ? 17 : 12,
+              color: isPink ? '#ff2e97' : '#facc15',
+              parryable: isPink,
+              kind: isPink ? 'star' : 'feather',
+              life: 4.2,
+              maxLife: 4.2,
+              angle: ang,
+            });
+          }
+          this.bossAttackTimer = isExpert ? 0.95 : 1.28;
+        } else {
+          // Propeller ring burst
+          const count = isExpert ? 8 : 6;
+          for (let i = 0; i < count; i++) {
+            const ang = (i / count) * Math.PI * 2;
+            const isPink = i === 0;
+            this.enemyBullets.push({
+              x: this.bx - 42,
+              y: this.by,
+              vx: Math.cos(ang) * 280 * speed,
+              vy: Math.sin(ang) * 280 * speed,
+              radius: isPink ? 18 : 13,
+              color: isPink ? '#ff2e97' : '#ef4444',
+              parryable: isPink,
+              kind: isPink ? 'star' : 'ring',
+              life: 4.8,
+              maxLife: 4.8,
+              angle: 0,
+            });
+          }
+          this.bossAttackTimer = isExpert ? 1.25 : 1.55;
+        }
+      } else if (p === 2) {
+        // Phase 2: Armored Storm Zeppelin — sea-mines, horizontal lightning laser, parachute bombs!
+        if (this.bossPatternIdx === 0) {
+          const count = isExpert ? 3 : 2;
+          for (let i = 0; i < count; i++) {
+            const my = 140 + ((i + Math.random() * 0.45) * 440) / count;
+            this.enemyBullets.push({
+              x: this.bx - 70,
+              y: my,
+              vx: -(165 + i * 32) * speed,
+              vy: 0,
+              radius: 22,
+              color: '#475569',
+              parryable: false,
+              kind: 'mine',
+              life: 7.2,
+              maxLife: 7.2,
+              angle: Math.random() * Math.PI * 2,
+            });
+          }
+          this.bossAttackTimer = isExpert ? 1.15 : 1.48;
+        } else if (this.bossPatternIdx === 1) {
+          // Horizontal lightning arc telegraph across player's altitude
+          this.enemyBullets.push({
+            x: 0,
+            y: this.py,
+            vx: 0,
+            vy: 0,
+            radius: 20,
+            w: ARENA_W,
+            h: 38,
+            color: '#38bdf8',
+            parryable: false,
+            kind: 'laser_warn',
+            life: 1.45,
+            maxLife: 1.45,
+            warnTimer: 0.72,
+          });
+          this.bossAttackTimer = isExpert ? 1.25 : 1.65;
+        } else {
+          // Drifting parachute bombs (alternating pink parryable!)
+          const xs = isExpert ? [260, 480, 700] : [320, 620];
+          xs.forEach((px, idx) => {
+            const isPink = idx === 0;
+            this.enemyBullets.push({
+              x: px,
+              y: -30,
+              vx: 0,
+              vy: 118 * speed,
+              radius: 19,
+              color: isPink ? '#ff2e97' : '#1e293b',
+              parryable: isPink,
+              kind: 'parachute',
+              life: 7.5,
+              maxLife: 7.5,
+              angle: 0,
+            });
+          });
+          this.bossAttackTimer = isExpert ? 1.25 : 1.55;
+        }
+      } else {
+        // Phase 3: Jet-Mech Ace — homing plasma missiles, twin rail lasers, cross pink parry stars!
+        if (this.bossPatternIdx === 0) {
+          const count = isExpert ? 3 : 2;
+          for (let i = 0; i < count; i++) {
+            this.enemyBullets.push({
+              x: this.bx - 60,
+              y: this.by + (i - (count - 1) / 2) * 58,
+              vx: -260 * speed,
+              vy: (i - (count - 1) / 2) * 110,
+              radius: 16,
+              color: '#f97316',
+              parryable: false,
+              kind: 'homing',
+              life: 4.1,
+              maxLife: 4.1,
+            });
+          }
+          // Accompanying pink parry star so Chalice/Hero can build EX!
+          this.enemyBullets.push({
+            x: this.bx - 55,
+            y: this.by,
+            vx: -320 * speed,
+            vy: 0,
+            radius: 18,
+            color: '#ff2e97',
+            parryable: true,
+            kind: 'star',
+            life: 4.5,
+            maxLife: 4.5,
+            angle: 0,
+          });
+          this.bossAttackTimer = isExpert ? 1.1 : 1.45;
+        } else if (this.bossPatternIdx === 1) {
+          // Twin rail lasers framing the player
+          for (const dy of [-115, 115]) {
+            const ly = Math.max(70, Math.min(ARENA_H - 70, this.py + dy));
+            this.enemyBullets.push({
+              x: 0,
+              y: ly,
+              vx: 0,
+              vy: 0,
+              radius: 18,
+              w: ARENA_W,
+              h: 34,
+              color: '#ef4444',
+              parryable: false,
+              kind: 'laser_warn',
+              life: 1.4,
+              maxLife: 1.4,
+              warnTimer: 0.72,
+            });
+          }
+          this.bossAttackTimer = isExpert ? 1.2 : 1.55;
+        } else {
+          // Cross-pattern pink parry stars + high-speed plasma orbs
+          for (let i = 0; i < 6; i++) {
+            const ang = Math.PI + (i - 2.5) * 0.24;
+            const isPink = i === 1 || i === 4;
+            this.enemyBullets.push({
+              x: this.bx - 58,
+              y: this.by,
+              vx: Math.cos(ang) * 440 * speed,
+              vy: Math.sin(ang) * 440 * speed,
+              radius: isPink ? 18 : 13,
+              color: isPink ? '#ff2e97' : '#22d3ee',
+              parryable: isPink,
+              kind: isPink ? 'star' : 'orb',
+              life: 4.0,
+              maxLife: 4.0,
+              angle: 0,
+            });
+          }
+          this.bossAttackTimer = isExpert ? 1.05 : 1.38;
+        }
+      }
+      return;
+    }
 
     if (this.opts.stageId === 'volt_diva') {
       if (this.bossPatternIdx === 0) {
@@ -1936,8 +2320,8 @@ export class BattleEngine {
 
   private updateEnemyBullets(dt: number): void {
     const px = this.px;
-    const py = this.py - (this.ducking ? 20 : 34);
-    const pRad = 18; // Fair forgiving Cuphead hitbox
+    const py = this.isPlane ? this.py : this.py - (this.ducking ? 20 : 34);
+    const pRad = this.isPlane ? 16 : 18; // Fair forgiving Cuphead hitbox
 
     for (let i = this.enemyBullets.length - 1; i >= 0; i--) {
       const b = this.enemyBullets[i];
@@ -1967,6 +2351,11 @@ export class BattleEngine {
           const spd = 250 * DIFFICULTY_META[this.opts.difficulty].speedMult;
           b.vx += (Math.cos(ang) * spd - b.vx) * Math.min(1, dt * 2.1);
           b.vy += (Math.sin(ang) * spd - b.vy) * Math.min(1, dt * 2.1);
+        } else if (b.kind === 'mine') {
+          b.vy = Math.sin(this.elapsed * 2.8 + (b.maxLife - b.life) * 2) * 42;
+          if (b.angle !== undefined) b.angle += dt * 1.4;
+        } else if (b.kind === 'parachute') {
+          b.vx = Math.sin(b.life * 3.8) * 52;
         }
         if (b.gravity) {
           b.vy += b.gravity * dt;
@@ -1977,15 +2366,15 @@ export class BattleEngine {
         b.x += b.vx * dt;
         b.y += b.vy * dt;
 
-        if (b.bounces && b.bounces > 0 && b.y + b.radius >= GROUND_Y && b.vy > 0) {
+        if (!this.isPlane && b.bounces && b.bounces > 0 && b.y + b.radius >= GROUND_Y && b.vy > 0) {
           b.y = GROUND_Y - b.radius;
           b.vy = -520;
           b.bounces -= 1;
         }
 
         if (Math.hypot(b.x - px, b.y - py) <= b.radius + pRad - 4) {
-          // Allow forgiving auto-parry if jumping into pink orb with charm
-          if (b.parryable && !this.onGround && this.opts.equippedCharm === 'auto_parry') {
+          // Allow forgiving auto-parry if jumping/flying into pink orb with charm
+          if (b.parryable && (this.isPlane || !this.onGround) && this.opts.equippedCharm === 'auto_parry') {
             this.tryParry(false);
           } else {
             this.damagePlayer();
@@ -2177,18 +2566,25 @@ export class BattleEngine {
     // Fill outer sky & floor seamlessly so phone portrait and widescreen PC look edge-to-edge
     const outerGrad = ctx.createLinearGradient(0, 0, 0, ch);
     outerGrad.addColorStop(0, this.bossDef.skyTop);
-    outerGrad.addColorStop(Math.max(0.1, Math.min(0.9, (oy + GROUND_Y * scale) / Math.max(1, ch))), this.bossDef.skyBottom);
-    outerGrad.addColorStop(1, this.bossDef.floorColor);
+    if (this.isPlane) {
+      outerGrad.addColorStop(0.84, this.bossDef.skyBottom);
+      outerGrad.addColorStop(1, '#0284c7');
+    } else {
+      outerGrad.addColorStop(Math.max(0.1, Math.min(0.9, (oy + GROUND_Y * scale) / Math.max(1, ch))), this.bossDef.skyBottom);
+      outerGrad.addColorStop(1, this.bossDef.floorColor);
+    }
     ctx.fillStyle = outerGrad;
     ctx.fillRect(0, 0, cw, ch);
 
-    // Full-width ground extension strip behind arena floor
-    const floorTopPx = oy + GROUND_Y * scale;
-    if (floorTopPx < ch) {
-      ctx.fillStyle = this.bossDef.floorColor;
-      ctx.fillRect(0, floorTopPx, cw, ch - floorTopPx);
-      ctx.fillStyle = this.bossDef.floorAccent;
-      ctx.fillRect(0, floorTopPx, cw, Math.max(3, 8 * scale));
+    // Full-width ground extension strip behind arena floor (hidden in sky plane mode)
+    if (!this.isPlane) {
+      const floorTopPx = oy + GROUND_Y * scale;
+      if (floorTopPx < ch) {
+        ctx.fillStyle = this.bossDef.floorColor;
+        ctx.fillRect(0, floorTopPx, cw, ch - floorTopPx);
+        ctx.fillStyle = this.bossDef.floorAccent;
+        ctx.fillRect(0, floorTopPx, cw, Math.max(3, 8 * scale));
+      }
     }
 
     ctx.save();
@@ -2198,7 +2594,7 @@ export class BattleEngine {
     ctx.scale(scale, scale);
 
     this.drawArenaBackground(ctx);
-    this.drawPlatforms(ctx);
+    if (!this.isPlane) this.drawPlatforms(ctx);
     this.drawBoss(ctx);
     this.drawPlayerAfterimages(ctx);
     this.drawPlayer(ctx);
@@ -2210,6 +2606,77 @@ export class BattleEngine {
   }
 
   private drawArenaBackground(ctx: CanvasRenderingContext2D): void {
+    if (this.isPlane) {
+      // Full-screen scrolling sky arena for airplane boss!
+      const sky = ctx.createLinearGradient(0, 0, 0, ARENA_H);
+      if (this.bossPhase === 2) {
+        sky.addColorStop(0, '#1e3a8a');
+        sky.addColorStop(0.68, '#38bdf8');
+        sky.addColorStop(1, '#bae6fd');
+      } else if (this.bossPhase === 3) {
+        sky.addColorStop(0, '#4c1d95');
+        sky.addColorStop(0.55, '#db2777');
+        sky.addColorStop(1, '#fed7aa');
+      } else {
+        sky.addColorStop(0, '#0284c7');
+        sky.addColorStop(0.75, '#7dd3fc');
+        sky.addColorStop(1, '#fef9c3');
+      }
+      ctx.fillStyle = sky;
+      ctx.fillRect(-1600, -1000, ARENA_W + 3200, ARENA_H + 2000);
+
+      // Sun disc
+      ctx.fillStyle = 'rgba(255,255,255,0.48)';
+      ctx.beginPath();
+      ctx.arc(360, 180, 96, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Distant fast-scrolling mountain & sea horizon strip
+      ctx.fillStyle = this.bossPhase === 3 ? '#581c87' : '#0369a1';
+      ctx.beginPath();
+      ctx.moveTo(-1600, ARENA_H + 600);
+      for (let x = -1600; x <= ARENA_W + 1600; x += 90) {
+        const mh = 56 + Math.abs(Math.sin((x + this.bossAnim * 120) * 0.008)) * 55;
+        ctx.lineTo(x, ARENA_H - mh);
+      }
+      ctx.lineTo(ARENA_W + 1600, ARENA_H + 600);
+      ctx.closePath();
+      ctx.fill();
+
+      // Layered scrolling speed clouds
+      for (let i = 0; i < 8; i++) {
+        const spd = 95 + (i % 3) * 70;
+        const cx = ARENA_W + 240 - (((this.bossAnim * spd + i * 240) % (ARENA_W + 520)));
+        const cy = 60 + (i * 82) % (ARENA_H - 120);
+        const sc = 0.7 + (i % 3) * 0.32;
+        ctx.save();
+        ctx.translate(cx, cy);
+        ctx.scale(sc, sc);
+        ctx.fillStyle = 'rgba(255,255,255,0.62)';
+        ctx.beginPath();
+        ctx.roundRect(-78, -18, 156, 36, 18);
+        ctx.fill();
+        ctx.beginPath();
+        ctx.arc(-20, -18, 24, 0, Math.PI * 2);
+        ctx.arc(16, -24, 28, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+
+      // Crisp anime wind streaks for high-speed dogfight feel
+      ctx.strokeStyle = 'rgba(255,255,255,0.34)';
+      ctx.lineWidth = 3.5;
+      for (let i = 0; i < 7; i++) {
+        const wy = 80 + i * 92;
+        const wx = ARENA_W + 140 - (((this.bossAnim * 620 + i * 210) % (ARENA_W + 320)));
+        ctx.beginPath();
+        ctx.moveTo(wx, wy);
+        ctx.lineTo(wx - 90, wy);
+        ctx.stroke();
+      }
+      return;
+    }
+
     const sky = ctx.createLinearGradient(0, 0, 0, GROUND_Y);
     sky.addColorStop(0, this.bossDef.skyTop);
     sky.addColorStop(1, this.bossDef.skyBottom);
@@ -2544,6 +3011,133 @@ export class BattleEngine {
       return;
     }
 
+    // Plane Mode: Vintage Cel-Shaded Biplane!
+    if (this.isPlane) {
+      ctx.save();
+      ctx.translate(this.px, this.py);
+      if (isSmokeDash) ctx.globalAlpha = 0.34;
+      ctx.rotate(this.planeTilt);
+      if (this.dashTimer > 0) {
+        // Barrel roll squash effect
+        ctx.scale(1.12, 0.72 + Math.abs(Math.sin(this.elapsed * 32)) * 0.45);
+      }
+      ctx.strokeStyle = INK;
+      ctx.lineWidth = 4;
+      ctx.lineJoin = 'round';
+      ctx.lineCap = 'round';
+
+      // Parry-roll glowing pink aura for Astral Cookie
+      if (this.isChalice && (this.dashTimer > 0 || this.parryFlash > 0)) {
+        ctx.fillStyle = 'rgba(255, 46, 151, 0.32)';
+        ctx.beginPath();
+        ctx.arc(0, 0, 56, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      const mainCol = this.isChalice ? '#fbbf24' : '#ef4444';
+      const wingCol = this.isChalice ? '#38bdf8' : '#fef3c7';
+
+      // Exhaust puff trail
+      ctx.fillStyle = 'rgba(255,255,255,0.75)';
+      ctx.beginPath();
+      ctx.arc(-62 - (this.elapsed * 40) % 14, 2 + Math.sin(this.elapsed * 20) * 3, 9, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Rear tail fin
+      ctx.fillStyle = mainCol;
+      ctx.beginPath();
+      ctx.moveTo(-48, -2);
+      ctx.lineTo(-56, -24);
+      ctx.lineTo(-34, -8);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      // Pilot head peeking out cockpit
+      ctx.fillStyle = this.isChalice ? '#fef08a' : '#f8fafc';
+      ctx.beginPath();
+      ctx.arc(-2, -16, 15, Math.PI * 0.85, Math.PI * 2.15);
+      ctx.fill();
+      ctx.stroke();
+      // Pilot rim band & waving straw
+      if (this.isChalice) {
+        ctx.fillStyle = '#f59e0b';
+        ctx.fillRect(-16, -24, 28, 5);
+        ctx.strokeRect(-16, -24, 28, 5);
+      }
+      ctx.strokeStyle = INK;
+      ctx.lineWidth = 7;
+      ctx.beginPath();
+      ctx.moveTo(-6, -26);
+      ctx.lineTo(-18, -36 + Math.sin(this.elapsed * 18) * 3);
+      ctx.stroke();
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 3.5;
+      ctx.stroke();
+      ctx.strokeStyle = this.isChalice ? '#f59e0b' : '#dc2626';
+      ctx.setLineDash([4, 4]);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.strokeStyle = INK;
+      ctx.lineWidth = 4;
+      // Pilot eye
+      ctx.fillStyle = INK;
+      ctx.beginPath();
+      ctx.ellipse(6, -15, 2.8, 4.5, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Fuselage body
+      ctx.fillStyle = mainCol;
+      ctx.beginPath();
+      ctx.moveTo(-48, -8);
+      ctx.quadraticCurveTo(8, -16, 44, -6);
+      ctx.quadraticCurveTo(50, 4, 44, 14);
+      ctx.quadraticCurveTo(0, 22, -48, 8);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      // Racing stripe
+      ctx.fillStyle = wingCol;
+      ctx.fillRect(-32, 0, 62, 6);
+
+      // Lower & upper biplane wings
+      ctx.fillStyle = wingCol;
+      ctx.beginPath();
+      ctx.roundRect(-24, -4, 42, 11, 5);
+      ctx.fill();
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.roundRect(-14, 13, 34, 9, 4);
+      ctx.fill();
+      ctx.stroke();
+
+      // Spinning nose propeller
+      const propH = 18 + Math.abs(Math.sin(this.elapsed * 55)) * 16;
+      ctx.fillStyle = '#0e1117';
+      ctx.beginPath();
+      ctx.roundRect(45, -propH, 7, propH * 2, 4);
+      ctx.fill();
+      ctx.fillStyle = '#facc15';
+      ctx.beginPath();
+      ctx.arc(46, 3, 6.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      // Muzzle flash
+      if (this.muzzleFlash > 0) {
+        ctx.fillStyle = '#ffffff';
+        ctx.strokeStyle = this.isChalice ? '#fbbf24' : '#38bdf8';
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.arc(58, 3, 12, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      }
+      ctx.restore();
+      return;
+    }
+
     // Contact shadow
     const shScale = Math.max(0.35, 1 - (GROUND_Y - this.py) / 480);
     ctx.fillStyle = 'rgba(14, 17, 23, 0.30)';
@@ -2551,13 +3145,302 @@ export class BattleEngine {
     ctx.ellipse(this.px, GROUND_Y + 4, 28 * shScale, 7.5 * shScale, 0, 0, Math.PI * 2);
     ctx.fill();
 
-    // Exact Cuphead-style animated model from attached reference photo
+    // Animation state flags
     const isDashing = this.dashTimer > 0;
     const isRunning = this.onGround && !this.ducking && !isDashing && Math.abs(this.pvx) > 25;
     const isJumping = !this.onGround && this.pvy < -60 && !isDashing;
     const isFalling = !this.onGround && this.pvy >= -60 && !isDashing;
     const idleBreathe = Math.sin(this.elapsed * 4.5);
     const runPhase = this.runCycle;
+
+    // Exact Ms. Chalice-inspired heroine from attached photo (Astral Cookie charm!)
+    if (this.isChalice) {
+      let tilt = 0;
+      if (isDashing) tilt = 0.36;
+      else if (isRunning) tilt = 0.17;
+      else if (isJumping) tilt = -0.12;
+      else if (isFalling) tilt = 0.12;
+      else if (this.hurtRecoil > 0) tilt = -0.28 * this.hurtRecoil;
+
+      const bob = isRunning
+        ? -Math.abs(Math.sin(runPhase)) * 7.5
+        : this.ducking
+          ? 14
+          : isDashing
+            ? -4
+            : idleBreathe * 2.2;
+      const legA = isRunning ? Math.sin(runPhase) * 14 : isJumping ? -9 : isFalling ? 9 : isDashing ? -16 : -2;
+      const legB = isRunning ? -Math.sin(runPhase) * 14 : isJumping ? 11 : isFalling ? -6 : isDashing ? 13 : 2;
+      const strawSway = isDashing ? -10 : isRunning ? -6 + Math.sin(runPhase) * 3 : Math.sin(this.elapsed * 4) * 2.5;
+      const blinking = !this.hurtRecoil && this.blinkTimer < 0 && this.parryFlash <= 0;
+
+      ctx.save();
+      ctx.translate(this.px, this.py);
+      ctx.scale(this.facing * this.squashX, this.squashY * (this.ducking ? 0.78 : 1));
+      ctx.rotate(tilt);
+
+      // Pink-gold Parry-Dash glow halo!
+      if (isDashing || this.parryFlash > 0) {
+        ctx.fillStyle = 'rgba(255, 46, 151, 0.32)';
+        ctx.beginPath();
+        ctx.arc(0, -40 + bob, 50, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      ctx.lineJoin = 'round';
+      ctx.lineCap = 'round';
+      ctx.strokeStyle = INK;
+
+      // Pale-yellow stick legs & rounded golden-orange flat shoes
+      const legTopY = -20 + bob * 0.5;
+      const shoeBackX = -10 + legA;
+      const shoeBackY = isJumping ? -12 : isFalling ? -8 : isRunning ? -4 - Math.max(0, Math.cos(runPhase)) * 8 : -2;
+      ctx.lineWidth = 9.5;
+      ctx.strokeStyle = INK;
+      ctx.beginPath();
+      ctx.moveTo(-7, legTopY);
+      ctx.lineTo(shoeBackX, shoeBackY - 6);
+      ctx.stroke();
+      ctx.lineWidth = 5;
+      ctx.strokeStyle = '#fef08a';
+      ctx.stroke();
+
+      ctx.lineWidth = 3.8;
+      ctx.strokeStyle = INK;
+      ctx.fillStyle = '#f59e0b';
+      ctx.beginPath();
+      ctx.ellipse(shoeBackX - 2, shoeBackY - 5, 13.5, 7, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      const shoeFrontX = 9 + legB;
+      const shoeFrontY = isJumping ? -6 : isFalling ? -11 : isRunning ? -4 - Math.max(0, -Math.cos(runPhase)) * 8 : -2;
+      ctx.lineWidth = 9.5;
+      ctx.strokeStyle = INK;
+      ctx.beginPath();
+      ctx.moveTo(7, legTopY);
+      ctx.lineTo(shoeFrontX, shoeFrontY - 6);
+      ctx.stroke();
+      ctx.lineWidth = 5;
+      ctx.strokeStyle = '#fef9c3';
+      ctx.stroke();
+
+      ctx.lineWidth = 3.8;
+      ctx.strokeStyle = INK;
+      ctx.fillStyle = '#fbbf24';
+      ctx.beginPath();
+      ctx.ellipse(shoeFrontX + 2, shoeFrontY - 5, 14.5, 7.2, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      // Back slim black arm & puffy white glove
+      ctx.strokeStyle = INK;
+      ctx.lineWidth = 8.5;
+      ctx.beginPath();
+      ctx.moveTo(-10, -40 + bob);
+      ctx.quadraticCurveTo(-22, -32 + bob, -18, -22 + bob);
+      ctx.stroke();
+      ctx.lineWidth = 3.5;
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.arc(-18, -21 + bob, 9.2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      // Bright sky-blue ruffled skirt/shorts (flutters dynamically!)
+      const ruffle = isRunning ? Math.sin(runPhase * 1.5) * 3 : !this.onGround ? -3 : 0;
+      ctx.fillStyle = '#38bdf8';
+      ctx.strokeStyle = INK;
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.moveTo(-16, -29 + bob * 0.7);
+      ctx.lineTo(16, -29 + bob * 0.7);
+      ctx.quadraticCurveTo(22, -19 + ruffle, 17, -14 + ruffle);
+      ctx.quadraticCurveTo(8, -17, 0, -12 + ruffle * 0.5);
+      ctx.quadraticCurveTo(-8, -17, -17, -14 - ruffle);
+      ctx.quadraticCurveTo(-22, -19 - ruffle, -16, -29 + bob * 0.7);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      // Slim black torso
+      ctx.fillStyle = '#0e1117';
+      ctx.beginPath();
+      ctx.roundRect(-14, -45 + bob, 28, 19, 9);
+      ctx.fill();
+      ctx.stroke();
+
+      // Golden-amber wavy S-curl back handle (left side)
+      ctx.lineWidth = 12.5;
+      ctx.strokeStyle = INK;
+      ctx.beginPath();
+      ctx.moveTo(-18, -73 + bob);
+      ctx.bezierCurveTo(-40, -82 + bob, -34, -52 + bob, -18, -49 + bob);
+      ctx.stroke();
+      ctx.lineWidth = 6.5;
+      ctx.strokeStyle = this.parryFlash > 0 ? '#ff2e97' : '#f59e0b';
+      ctx.stroke();
+
+      // Gold/orange-and-white striped straight/slightly-tilted straw
+      ctx.lineWidth = 13.5;
+      ctx.strokeStyle = INK;
+      ctx.beginPath();
+      ctx.moveTo(-6, -81 + bob);
+      ctx.lineTo(-14 + strawSway * 0.5, -104 + bob);
+      ctx.stroke();
+      ctx.lineWidth = 8.5;
+      ctx.strokeStyle = '#fefce8';
+      ctx.stroke();
+      ctx.strokeStyle = '#f59e0b';
+      ctx.setLineDash([6.5, 6.5]);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // Warm cream/pale-yellow ceramic chalice head
+      ctx.lineWidth = 4.2;
+      ctx.strokeStyle = INK;
+      ctx.fillStyle = this.parryFlash > 0 ? '#ff2e97' : '#fef08a';
+      ctx.beginPath();
+      ctx.moveTo(-25, -76 + bob);
+      ctx.quadraticCurveTo(-27, -41 + bob, 0, -39 + bob);
+      ctx.quadraticCurveTo(27, -41 + bob, 25, -76 + bob);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      // Warm golden cel shadow
+      if (this.parryFlash <= 0) {
+        ctx.fillStyle = '#fde047';
+        ctx.beginPath();
+        ctx.moveTo(-23, -73 + bob);
+        ctx.quadraticCurveTo(-24, -44 + bob, -1, -41 + bob);
+        ctx.quadraticCurveTo(-11, -50 + bob, -12, -73 + bob);
+        ctx.closePath();
+        ctx.fill();
+      }
+
+      // Golden-amber wide top rim band
+      ctx.fillStyle = this.exCharge >= 100 ? '#facc15' : '#f59e0b';
+      ctx.strokeStyle = INK;
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.roundRect(-27, -85 + bob, 54, 11, 5.5);
+      ctx.fill();
+      ctx.stroke();
+
+      // Huge adjoining white pie-cut cartoon eyes + cute curved eyelashes
+      if (blinking) {
+        ctx.strokeStyle = INK;
+        ctx.lineWidth = 4;
+        ctx.beginPath();
+        ctx.moveTo(-4, -63 + bob);
+        ctx.quadraticCurveTo(6, -60 + bob, 12, -63 + bob);
+        ctx.moveTo(12, -63 + bob);
+        ctx.quadraticCurveTo(19, -60 + bob, 24, -63 + bob);
+        ctx.stroke();
+      } else {
+        ctx.fillStyle = '#ffffff';
+        ctx.strokeStyle = INK;
+        ctx.lineWidth = 3.2;
+        ctx.beginPath();
+        ctx.ellipse(4, -63 + bob, 11, 13, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.ellipse(18.5, -63 + bob, 7.8, 12.2, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.fillStyle = INK;
+        ctx.beginPath();
+        ctx.ellipse(9.2, -63 + bob, 4, 8, 0, 0, Math.PI * 2);
+        ctx.ellipse(21.8, -63 + bob, 3, 7.4, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath();
+        ctx.moveTo(9.2, -63 + bob);
+        ctx.lineTo(13.5, -66 + bob);
+        ctx.lineTo(13.5, -60 + bob);
+        ctx.closePath();
+        ctx.fill();
+
+        // Cute eyelashes on outer corner!
+        ctx.strokeStyle = INK;
+        ctx.lineWidth = 2.8;
+        ctx.beginPath();
+        ctx.moveTo(-5.5, -69 + bob);
+        ctx.lineTo(-11.5, -74 + bob);
+        ctx.moveTo(-6.2, -64 + bob);
+        ctx.lineTo(-12.5, -66 + bob);
+        ctx.stroke();
+      }
+
+      // Golden-orange oval button nose
+      ctx.fillStyle = '#f59e0b';
+      ctx.strokeStyle = INK;
+      ctx.lineWidth = 2.6;
+      ctx.beginPath();
+      ctx.ellipse(17, -50 + bob, 5, 3.4, -0.22, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      // Tiny cheek freckle/beauty mark near smile
+      ctx.fillStyle = INK;
+      ctx.beginPath();
+      ctx.arc(-13.5, -52 + bob, 1.9, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Cheerful open black grin with red tongue
+      ctx.fillStyle = INK;
+      ctx.beginPath();
+      ctx.moveTo(-11, -51 + bob);
+      ctx.quadraticCurveTo(0, -43 + bob, 10.5, -47 + bob);
+      ctx.quadraticCurveTo(3.5, -38 + bob, -6.5, -42 + bob);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = '#ef4444';
+      ctx.beginPath();
+      ctx.ellipse(-2.5, -43 + bob, 5.6, 3.2, 0.3, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Front slim black arm & big puffy white pointing/shooting glove
+      const gunCol = getWeapon(this.activeWeapon).color;
+      const gx = 21 - this.shootRecoil * 5 + (isDashing ? 5 : 0);
+      const gy = -32 + bob + (this.muzzleFlash > 0 ? -4 : 0);
+      ctx.strokeStyle = INK;
+      ctx.lineWidth = 8.5;
+      ctx.beginPath();
+      ctx.moveTo(10, -40 + bob);
+      ctx.lineTo(gx - 2, gy - 2);
+      ctx.stroke();
+      ctx.lineWidth = 3.5;
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.arc(gx, gy, 10, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      // Pointing finger!
+      ctx.beginPath();
+      ctx.roundRect(gx + 5, gy - 5, 11, 6, 3);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = gunCol;
+      ctx.beginPath();
+      ctx.arc(gx + 14, gy - 2, 3.8, 0, Math.PI * 2);
+      ctx.fill();
+
+      if (this.muzzleFlash > 0) {
+        ctx.fillStyle = '#ffffff';
+        ctx.strokeStyle = '#fbbf24';
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.arc(gx + 21, gy - 2, 13, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      }
+      ctx.restore();
+      return;
+    }
 
     // Animation transforms (lean, bob, stride, arms, straw sway)
     let tilt = 0;
@@ -2916,17 +3799,260 @@ export class BattleEngine {
       return;
     }
 
-    if (this.opts.stageId === 'volt_diva') {
+    const bp = this.bossPhase;
+
+    if (this.opts.stageId === 'sky_baron') {
+      if (bp === 1) {
+        // Phase 1: Classic Crimson Red Biplane with goggles & streaming scarf
+        const propH = 26 + Math.abs(Math.sin(this.bossAnim * 48)) * 22;
+        // Flowing pilot scarf
+        ctx.strokeStyle = '#facc15';
+        ctx.lineWidth = 10;
+        ctx.beginPath();
+        ctx.moveTo(14, -22);
+        ctx.quadraticCurveTo(56, -34 + Math.sin(this.bossAnim * 16) * 14, 92, -16 + Math.cos(this.bossAnim * 14) * 10);
+        ctx.stroke();
+        ctx.strokeStyle = INK;
+        ctx.lineWidth = 5;
+        // Tail fin
+        ctx.fillStyle = flash ? '#ffffff' : '#991b1b';
+        ctx.beginPath();
+        ctx.moveTo(78, -6);
+        ctx.lineTo(106, -48);
+        ctx.lineTo(116, 12);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+        // Ace pilot head peeking from cockpit
+        ctx.fillStyle = '#fde68a';
+        ctx.beginPath();
+        ctx.arc(8, -28, 20, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = '#78350f';
+        ctx.beginPath();
+        ctx.arc(8, -32, 21, Math.PI, 0, false);
+        ctx.fill();
+        ctx.stroke();
+        // Brass goggles
+        ctx.fillStyle = '#38bdf8';
+        ctx.beginPath();
+        ctx.arc(-4, -28, 8, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        // Fuselage
+        ctx.fillStyle = flash ? '#ffffff' : '#dc2626';
+        ctx.beginPath();
+        ctx.moveTo(-78, -14);
+        ctx.quadraticCurveTo(0, -28, 92, -8);
+        ctx.lineTo(92, 24);
+        ctx.quadraticCurveTo(0, 38, -78, 22);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+        // Racing stripe & star emblem
+        ctx.fillStyle = '#facc15';
+        ctx.fillRect(-52, 2, 118, 8);
+        // Double biplane wings
+        ctx.fillStyle = '#fef3c7';
+        ctx.beginPath();
+        ctx.roundRect(-26, -12, 68, 16, 7);
+        ctx.fill();
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.roundRect(-18, 22, 58, 14, 6);
+        ctx.fill();
+        ctx.stroke();
+        // Nose propeller
+        ctx.fillStyle = '#0e1117';
+        ctx.beginPath();
+        ctx.roundRect(-86, -propH, 10, propH * 2, 5);
+        ctx.fill();
+        ctx.fillStyle = '#facc15';
+        ctx.beginPath();
+        ctx.arc(-81, 4, 11, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      } else if (bp === 2) {
+        // Phase 2: Armored Storm Zeppelin / Blimp with skull nose & electric turbines!
+        // Rear tail fins
+        ctx.fillStyle = '#334155';
+        ctx.beginPath();
+        ctx.moveTo(90, -40);
+        ctx.lineTo(138, -82);
+        ctx.lineTo(126, -16);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(90, 26);
+        ctx.lineTo(138, 68);
+        ctx.lineTo(126, 10);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+        // Giant steel-and-crimson dirigible hull
+        ctx.fillStyle = flash ? '#ffffff' : '#475569';
+        ctx.beginPath();
+        ctx.ellipse(6, -10, 128, 76, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        // Crimson ribbed stripes
+        ctx.fillStyle = flash ? '#ffffff' : '#991b1b';
+        ctx.beginPath();
+        ctx.ellipse(6, -10, 118, 28, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        // Glowing electric coil ring along hull
+        ctx.strokeStyle = '#38bdf8';
+        ctx.lineWidth = 6;
+        ctx.beginPath();
+        ctx.moveTo(-88, -10 + Math.sin(this.bossAnim * 18) * 6);
+        ctx.lineTo(-42, -10 - Math.sin(this.bossAnim * 18) * 6);
+        ctx.lineTo(6, -10 + Math.sin(this.bossAnim * 18) * 6);
+        ctx.lineTo(54, -10 - Math.sin(this.bossAnim * 18) * 6);
+        ctx.stroke();
+        ctx.strokeStyle = INK;
+        ctx.lineWidth = 5;
+        // Angry skull-painted nose cone
+        ctx.fillStyle = '#fef3c7';
+        ctx.beginPath();
+        ctx.arc(-84, -12, 28, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = '#0e1117';
+        ctx.beginPath();
+        ctx.ellipse(-94, -18, 7, 10, 0, 0, Math.PI * 2);
+        ctx.ellipse(-74, -18, 7, 10, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#38bdf8';
+        ctx.beginPath();
+        ctx.arc(-96, -18, 3.2, 0, Math.PI * 2);
+        ctx.arc(-76, -18, 3.2, 0, Math.PI * 2);
+        ctx.fill();
+        // Hanging armored gondola underneath
+        ctx.fillStyle = '#1e293b';
+        ctx.beginPath();
+        ctx.roundRect(-38, 66, 86, 36, 12);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = '#facc15';
+        for (let wx = -24; wx <= 28; wx += 22) {
+          ctx.beginPath();
+          ctx.arc(wx, 84, 6, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      } else {
+        // Phase 3: Sleek Jet-Mech Ace Fighter with afterburners & twin railguns!
+        // Twin glowing cyan plasma afterburners
+        const burn = 32 + Math.sin(this.bossAnim * 36) * 14;
+        for (const by of [-34, 34]) {
+          ctx.fillStyle = '#38bdf8';
+          ctx.beginPath();
+          ctx.moveTo(86, by - 14);
+          ctx.lineTo(116 + burn, by);
+          ctx.lineTo(86, by + 14);
+          ctx.closePath();
+          ctx.fill();
+          ctx.fillStyle = '#ffffff';
+          ctx.beginPath();
+          ctx.moveTo(86, by - 7);
+          ctx.lineTo(104 + burn * 0.5, by);
+          ctx.lineTo(86, by + 7);
+          ctx.closePath();
+          ctx.fill();
+        }
+        // Swept crimson delta wings
+        ctx.fillStyle = flash ? '#ffffff' : '#be123c';
+        ctx.beginPath();
+        ctx.moveTo(-16, -24);
+        ctx.lineTo(78, -112);
+        ctx.lineTo(106, -98);
+        ctx.lineTo(68, -12);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(-16, 24);
+        ctx.lineTo(78, 112);
+        ctx.lineTo(106, 98);
+        ctx.lineTo(68, 12);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+        // Twin shoulder railgun cannons
+        ctx.fillStyle = '#334155';
+        ctx.beginPath();
+        ctx.roundRect(-84, -66, 78, 18, 6);
+        ctx.roundRect(-84, 48, 78, 18, 6);
+        ctx.fill();
+        ctx.stroke();
+        // Angular jet-mech body
+        ctx.fillStyle = flash ? '#ffffff' : '#0f172a';
+        ctx.beginPath();
+        ctx.moveTo(-116, 0);
+        ctx.lineTo(-40, -42);
+        ctx.lineTo(88, -46);
+        ctx.lineTo(96, 0);
+        ctx.lineTo(88, 46);
+        ctx.lineTo(-40, 42);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+        // Glowing neon cockpit visor
+        ctx.fillStyle = '#22d3ee';
+        ctx.beginPath();
+        ctx.moveTo(-64, 0);
+        ctx.lineTo(-18, -22);
+        ctx.lineTo(22, -16);
+        ctx.lineTo(22, 16);
+        ctx.lineTo(-18, 22);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+        // Crimson laser eye slit
+        ctx.fillStyle = '#facc15';
+        ctx.beginPath();
+        ctx.arc(-26, 0, 8 + Math.sin(this.bossAnim * 16) * 2, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    } else if (this.opts.stageId === 'volt_diva') {
+      // Phase 2/3 neon equalizer halo & plasma lightning wings
+      if (bp >= 3) {
+        for (const side of [-1, 1]) {
+          ctx.fillStyle = '#facc15';
+          ctx.beginPath();
+          ctx.moveTo(side * 68, -18);
+          ctx.lineTo(side * 168, -86 + pulse * 2.5);
+          ctx.lineTo(side * 134, 4);
+          ctx.lineTo(side * 162, 54);
+          ctx.lineTo(side * 64, 34);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+        }
+      }
+      if (bp >= 2) {
+        ctx.save();
+        ctx.strokeStyle = bp === 3 ? '#facc15' : '#22d3ee';
+        ctx.lineWidth = 7;
+        ctx.setLineDash([14, 10]);
+        ctx.beginPath();
+        ctx.arc(0, 0, 106 + pulse * 0.6, this.bossAnim * 2, this.bossAnim * 2 + Math.PI * 2);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.restore();
+      }
       // Twin floating speaker wings
       for (const side of [-1, 1]) {
         ctx.save();
-        ctx.translate(side * 106, Math.sin(this.bossAnim * 6 + side) * 14);
-        ctx.fillStyle = flash ? '#ffffff' : '#1e293b';
+        ctx.translate(side * (bp >= 2 ? 116 : 106), Math.sin(this.bossAnim * 6 + side) * 14);
+        ctx.fillStyle = flash ? '#ffffff' : bp >= 3 ? '#3b0764' : '#1e293b';
         ctx.beginPath();
         ctx.roundRect(-28, -42, 56, 84, 14);
         ctx.fill();
         ctx.stroke();
-        ctx.fillStyle = '#22d3ee';
+        ctx.fillStyle = bp >= 3 ? '#facc15' : '#22d3ee';
         ctx.beginPath();
         ctx.arc(0, -14, 14 + pulse * 0.3, 0, Math.PI * 2);
         ctx.arc(0, 18, 12 + pulse * 0.3, 0, Math.PI * 2);
@@ -2934,13 +4060,13 @@ export class BattleEngine {
         ctx.restore();
       }
       // Speaker crown
-      ctx.fillStyle = flash ? '#ffffff' : '#ec4899';
+      ctx.fillStyle = flash ? '#ffffff' : bp >= 3 ? '#facc15' : '#ec4899';
       ctx.beginPath();
       ctx.roundRect(-72, -108, 144, 34, 12);
       ctx.fill();
       ctx.stroke();
       // Main head/torso disc
-      ctx.fillStyle = flash ? '#ffffff' : '#f472b6';
+      ctx.fillStyle = flash ? '#ffffff' : bp === 2 ? '#db2777' : bp === 3 ? '#7c3aed' : '#f472b6';
       ctx.beginPath();
       ctx.arc(0, 0, 74 + pulse * 0.4, 0, Math.PI * 2);
       ctx.fill();
@@ -2951,7 +4077,7 @@ export class BattleEngine {
       ctx.roundRect(-56, -24, 92, 34, 16);
       ctx.fill();
       ctx.stroke();
-      ctx.fillStyle = '#22d3ee';
+      ctx.fillStyle = bp >= 3 ? '#facc15' : '#22d3ee';
       ctx.fillRect(-44, -12, 28, 10);
       ctx.fillRect(0, -12, 24, 10);
       // Grin
@@ -2961,14 +4087,25 @@ export class BattleEngine {
       ctx.arc(-8, 18, 22, 0.15 * Math.PI, 0.85 * Math.PI);
       ctx.stroke();
     } else if (this.opts.stageId === 'chrono_titan') {
-      // Rotating golden gear halo
+      // Rotating golden gear halo (doubles in Phase 2+!)
       ctx.save();
-      ctx.rotate(this.bossAnim * 0.8);
-      ctx.fillStyle = flash ? '#ffffff' : '#fbbf24';
-      this.drawGearShape(ctx, 0, -25, 118, 12);
+      ctx.rotate(this.bossAnim * (bp >= 2 ? 1.5 : 0.8));
+      ctx.fillStyle = flash ? '#ffffff' : bp >= 3 ? '#ef4444' : '#fbbf24';
+      this.drawGearShape(ctx, 0, -25, bp >= 2 ? 132 : 118, 12);
       ctx.restore();
+      if (bp >= 2) {
+        // Twin orbiting shoulder mini-gears
+        for (const side of [-1, 1]) {
+          ctx.save();
+          ctx.translate(side * 124, -46);
+          ctx.rotate(-this.bossAnim * 2.5 * side);
+          ctx.fillStyle = '#f59e0b';
+          this.drawGearShape(ctx, 0, 0, 42, 8);
+          ctx.restore();
+        }
+      }
       // Massive armor shoulders
-      ctx.fillStyle = flash ? '#ffffff' : '#f59e0b';
+      ctx.fillStyle = flash ? '#ffffff' : bp >= 3 ? '#9a3412' : '#f59e0b';
       ctx.beginPath();
       ctx.roundRect(-108, -76, 216, 158, 28);
       ctx.fill();
@@ -2979,24 +4116,36 @@ export class BattleEngine {
       ctx.arc(-10, 12, 42, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
-      ctx.fillStyle = this.bossPhase === 3 ? '#ef4444' : '#38bdf8';
+      ctx.fillStyle = bp === 3 ? '#ef4444' : bp === 2 ? '#facc15' : '#38bdf8';
       ctx.beginPath();
       ctx.arc(-10, 12, 28 + pulse * 0.5, 0, Math.PI * 2);
       ctx.fill();
-      // Head dome
-      ctx.fillStyle = flash ? '#ffffff' : '#cbd5e1';
+      // Head dome (spiky overdrive crown in Phase 3!)
+      ctx.fillStyle = flash ? '#ffffff' : bp >= 3 ? '#facc15' : '#cbd5e1';
       ctx.beginPath();
       ctx.roundRect(-48, -122, 96, 56, 18);
       ctx.fill();
       ctx.stroke();
-      ctx.fillStyle = '#facc15';
+      if (bp >= 3) {
+        for (const sx of [-30, 0, 30]) {
+          ctx.fillStyle = '#ef4444';
+          ctx.beginPath();
+          ctx.moveTo(sx - 12, -122);
+          ctx.lineTo(sx, -158);
+          ctx.lineTo(sx + 12, -122);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+        }
+      }
+      ctx.fillStyle = bp >= 3 ? '#ef4444' : '#facc15';
       ctx.fillRect(-36, -100, 26, 12);
       ctx.fillRect(6, -100, 26, 12);
     } else if (this.opts.stageId === 'nitro_kraken') {
-      // Waving tentacles
-      for (let t = 0; t < 4; t++) {
-        const tx = -95 + t * 52;
-        const wave = Math.sin(this.bossAnim * 4 + t * 1.1) * 24;
+      // Waving tentacles (bio-plasma cyan glow in Phase 3!)
+      for (let t = 0; t < (bp >= 2 ? 5 : 4); t++) {
+        const tx = -98 + t * (bp >= 2 ? 46 : 52);
+        const wave = Math.sin(this.bossAnim * (bp >= 3 ? 6 : 4) + t * 1.1) * 26;
         ctx.strokeStyle = INK;
         ctx.lineWidth = 30;
         ctx.lineCap = 'round';
@@ -3004,14 +4153,27 @@ export class BattleEngine {
         ctx.moveTo(tx, 34);
         ctx.quadraticCurveTo(tx + wave, 95, tx - wave * 0.7, 145);
         ctx.stroke();
-        ctx.strokeStyle = flash ? '#ffffff' : t % 2 === 0 ? '#ef4444' : '#14b8a6';
+        ctx.strokeStyle = flash ? '#ffffff' : bp >= 3 ? '#22d3ee' : t % 2 === 0 ? '#ef4444' : '#14b8a6';
         ctx.lineWidth = 20;
         ctx.stroke();
       }
       ctx.lineWidth = 5;
       ctx.strokeStyle = INK;
+      // Golden anchor horns in Phase 2+
+      if (bp >= 2) {
+        ctx.fillStyle = '#facc15';
+        for (const side of [-1, 1]) {
+          ctx.beginPath();
+          ctx.moveTo(side * 42, -90);
+          ctx.lineTo(side * 98, -142);
+          ctx.lineTo(side * 72, -62);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+        }
+      }
       // Mantle head
-      ctx.fillStyle = flash ? '#ffffff' : '#ef4444';
+      ctx.fillStyle = flash ? '#ffffff' : bp === 3 ? '#0e7490' : bp === 2 ? '#b91c1c' : '#ef4444';
       ctx.beginPath();
       ctx.ellipse(0, -14, 88, 96, 0, 0, Math.PI * 2);
       ctx.fill();
@@ -3022,7 +4184,7 @@ export class BattleEngine {
       ctx.roundRect(-72, -36, 118, 42, 20);
       ctx.fill();
       ctx.stroke();
-      ctx.fillStyle = '#2dd4bf';
+      ctx.fillStyle = bp >= 3 ? '#facc15' : '#2dd4bf';
       ctx.beginPath();
       ctx.roundRect(-60, -26, 40, 22, 10);
       ctx.roundRect(-10, -26, 42, 22, 10);
@@ -3034,8 +4196,40 @@ export class BattleEngine {
       ctx.fill();
       ctx.stroke();
     } else if (this.opts.stageId === 'neon_clown') {
-      // Carnival Neon Clown
-      ctx.fillStyle = flash ? '#ffffff' : '#facc15';
+      // Phase 2 spinning neon unicycle wheel beneath clown!
+      if (bp >= 2) {
+        ctx.save();
+        ctx.translate(0, 104);
+        ctx.rotate(this.bossAnim * 5);
+        ctx.strokeStyle = bp === 3 ? '#f43f5e' : '#22d3ee';
+        ctx.lineWidth = 10;
+        ctx.beginPath();
+        ctx.arc(0, 0, 48, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(-48, 0);
+        ctx.lineTo(48, 0);
+        ctx.moveTo(0, -48);
+        ctx.lineTo(0, 48);
+        ctx.stroke();
+        ctx.restore();
+      }
+      // Phase 3 giant rainbow spiked jester collar!
+      if (bp >= 3) {
+        for (let i = 0; i < 6; i++) {
+          const ang = (i / 6) * Math.PI * 2 + this.bossAnim * 1.4;
+          ctx.fillStyle = i % 2 === 0 ? '#ec4899' : '#facc15';
+          ctx.beginPath();
+          ctx.moveTo(Math.cos(ang - 0.25) * 76, Math.sin(ang - 0.25) * 76);
+          ctx.lineTo(Math.cos(ang) * 124, Math.sin(ang) * 124);
+          ctx.lineTo(Math.cos(ang + 0.25) * 76, Math.sin(ang + 0.25) * 76);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+        }
+      }
+      // Tall carnival hat
+      ctx.fillStyle = flash ? '#ffffff' : bp >= 3 ? '#a855f7' : '#facc15';
       ctx.beginPath();
       ctx.moveTo(-78, -28);
       ctx.lineTo(0, -124 + pulse);
@@ -3048,12 +4242,12 @@ export class BattleEngine {
       ctx.arc(0, -124 + pulse, 18, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
-      ctx.fillStyle = flash ? '#ffffff' : '#fef3c7';
+      ctx.fillStyle = flash ? '#ffffff' : bp >= 3 ? '#f5d0fe' : '#fef3c7';
       ctx.beginPath();
       ctx.arc(0, 4, 82, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
-      ctx.fillStyle = '#0e1117';
+      ctx.fillStyle = bp >= 3 ? '#ef4444' : '#0e1117';
       ctx.beginPath();
       ctx.arc(-28, -8, 12, 0, Math.PI * 2);
       ctx.arc(24, -8, 12, 0, Math.PI * 2);
@@ -3069,15 +4263,36 @@ export class BattleEngine {
       ctx.arc(-2, 22, 34, 0.15 * Math.PI, 0.85 * Math.PI);
       ctx.stroke();
     } else if (this.opts.stageId === 'magma_golem') {
-      // Volcanic Stone & Lava Golem
-      ctx.fillStyle = flash ? '#ffffff' : '#334155';
+      // Phase 3 obsidian volcano chimney horns erupting orange fire!
+      if (bp >= 3) {
+        for (const side of [-1, 1]) {
+          ctx.fillStyle = '#f97316';
+          ctx.beginPath();
+          ctx.arc(side * 66, -126 + Math.sin(this.bossAnim * 12 + side) * 10, 24, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = '#1c1917';
+          ctx.fillRect(side * 66 - 22, -124, 44, 38);
+          ctx.strokeRect(side * 66 - 22, -124, 44, 38);
+        }
+      }
+      // Volcanic Stone & Lava Golem body
+      ctx.fillStyle = flash ? '#ffffff' : bp >= 3 ? '#1c1917' : '#334155';
       ctx.beginPath();
       ctx.roundRect(-108, -90, 216, 178, 30);
       ctx.fill();
       ctx.stroke();
+      // Shoulder lava boulders in Phase 2+
+      if (bp >= 2) {
+        ctx.fillStyle = '#ea580c';
+        ctx.beginPath();
+        ctx.arc(-114, -46, 36, 0, Math.PI * 2);
+        ctx.arc(114, -46, 36, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      }
       // Glowing magma fissures
-      ctx.strokeStyle = '#f97316';
-      ctx.lineWidth = 10;
+      ctx.strokeStyle = bp >= 3 ? '#facc15' : '#f97316';
+      ctx.lineWidth = bp >= 2 ? 13 : 10;
       ctx.beginPath();
       ctx.moveTo(-64, -76);
       ctx.lineTo(-10, -24);
@@ -3088,7 +4303,7 @@ export class BattleEngine {
       ctx.strokeStyle = INK;
       ctx.lineWidth = 5;
       // Eyes & furnace mouth
-      ctx.fillStyle = '#facc15';
+      ctx.fillStyle = bp >= 3 ? '#ffffff' : '#facc15';
       ctx.beginPath();
       ctx.roundRect(-62, -40, 42, 22, 6);
       ctx.roundRect(14, -40, 42, 22, 6);
@@ -3100,27 +4315,37 @@ export class BattleEngine {
       ctx.fill();
       ctx.stroke();
     } else if (this.opts.stageId === 'vortex_bird') {
-      // Stormy Vortex Bird
+      // Swirling steel cyclone ring in Phase 2+
+      if (bp >= 2) {
+        ctx.save();
+        ctx.strokeStyle = bp >= 3 ? '#facc15' : '#e0f2fe';
+        ctx.lineWidth = 8;
+        ctx.beginPath();
+        ctx.ellipse(0, 6, 134, 42, Math.sin(this.bossAnim * 3) * 0.14, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+      }
+      // Stormy Vortex Bird wings (lightning pinions in Phase 3!)
       for (const side of [-1, 1]) {
         ctx.save();
         ctx.scale(side, 1);
-        ctx.fillStyle = flash ? '#ffffff' : '#0284c7';
+        ctx.fillStyle = flash ? '#ffffff' : bp >= 3 ? '#facc15' : bp >= 2 ? '#0369a1' : '#0284c7';
         ctx.beginPath();
         ctx.moveTo(40, -10);
-        ctx.lineTo(155, -80 + pulse * 2.2);
-        ctx.lineTo(145, 36);
+        ctx.lineTo(160, -86 + pulse * 2.4);
+        ctx.lineTo(148, 36);
         ctx.lineTo(52, 46);
         ctx.closePath();
         ctx.fill();
         ctx.stroke();
         ctx.restore();
       }
-      ctx.fillStyle = flash ? '#ffffff' : '#22d3ee';
+      ctx.fillStyle = flash ? '#ffffff' : bp >= 3 ? '#38bdf8' : '#22d3ee';
       ctx.beginPath();
       ctx.ellipse(0, 0, 78, 86, 0, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
-      ctx.fillStyle = '#facc15';
+      ctx.fillStyle = bp >= 2 ? '#94a3b8' : '#facc15';
       ctx.beginPath();
       ctx.moveTo(-102, 0);
       ctx.lineTo(-34, -22);
@@ -3134,26 +4359,53 @@ export class BattleEngine {
       ctx.arc(16, -24, 14, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
-      ctx.fillStyle = INK;
+      ctx.fillStyle = bp >= 3 ? '#ef4444' : INK;
       ctx.beginPath();
       ctx.arc(-24, -22, 6, 0, Math.PI * 2);
       ctx.arc(12, -22, 6, 0, Math.PI * 2);
       ctx.fill();
     } else if (this.opts.stageId === 'cyber_queen') {
-      // Royal Cyber Queen
-      ctx.fillStyle = '#facc15';
+      // Phase 3 radiant prism angel wings!
+      if (bp >= 3) {
+        for (const side of [-1, 1]) {
+          ctx.fillStyle = 'rgba(244, 114, 182, 0.85)';
+          ctx.beginPath();
+          ctx.moveTo(side * 66, -18);
+          ctx.lineTo(side * 172, -108 + pulse);
+          ctx.lineTo(side * 150, 26);
+          ctx.lineTo(side * 74, 48);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+        }
+      }
+      // Orbiting diamond mirror shields in Phase 2+
+      if (bp >= 2) {
+        for (let i = 0; i < (bp === 3 ? 4 : 2); i++) {
+          const ang = this.bossAnim * 2.2 + (i * Math.PI * 2) / (bp === 3 ? 4 : 2);
+          ctx.save();
+          ctx.translate(Math.cos(ang) * 126, Math.sin(ang) * 74);
+          ctx.rotate(Math.PI / 4);
+          ctx.fillStyle = '#38bdf8';
+          ctx.fillRect(-16, -16, 32, 32);
+          ctx.strokeRect(-16, -16, 32, 32);
+          ctx.restore();
+        }
+      }
+      // Royal Cyber Queen crown
+      ctx.fillStyle = bp >= 3 ? '#f472b6' : '#facc15';
       ctx.beginPath();
       ctx.moveTo(-70, -56);
       ctx.lineTo(-54, -128);
       ctx.lineTo(-18, -82);
-      ctx.lineTo(0, -142);
+      ctx.lineTo(0, bp >= 2 ? -156 : -142);
       ctx.lineTo(18, -82);
       ctx.lineTo(54, -128);
       ctx.lineTo(70, -56);
       ctx.closePath();
       ctx.fill();
       ctx.stroke();
-      ctx.fillStyle = flash ? '#ffffff' : '#e0e7ff';
+      ctx.fillStyle = flash ? '#ffffff' : bp >= 3 ? '#c4b5fd' : '#e0e7ff';
       ctx.beginPath();
       ctx.roundRect(-78, -62, 156, 134, 34);
       ctx.fill();
@@ -3163,18 +4415,31 @@ export class BattleEngine {
       ctx.roundRect(-60, -24, 108, 36, 14);
       ctx.fill();
       ctx.stroke();
-      ctx.fillStyle = '#f472b6';
+      ctx.fillStyle = bp >= 3 ? '#facc15' : '#f472b6';
       ctx.beginPath();
       ctx.roundRect(-46, -12, 32, 12, 6);
       ctx.roundRect(6, -12, 32, 12, 6);
       ctx.fill();
     } else if (this.opts.stageId === 'metal_dragon') {
-      // Final Boss: Armored Metallic Dragon (3 Heads in Phase 3!)
+      // Final Boss: Armored Metallic Dragon (1 Head -> Fiery P2 -> 3 HEADS P3!)
+      // Glowing dorsal steel spine spikes in Phase 2+
+      if (bp >= 2) {
+        for (let i = 0; i < 4; i++) {
+          ctx.fillStyle = bp >= 3 ? '#ef4444' : '#f97316';
+          ctx.beginPath();
+          ctx.moveTo(64, -46 + i * 38);
+          ctx.lineTo(106, -34 + i * 38);
+          ctx.lineTo(64, -18 + i * 38);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+        }
+      }
       // Riveted mechanical bat wings
       for (const side of [-1, 1]) {
         ctx.save();
         ctx.scale(side, 1);
-        ctx.fillStyle = flash ? '#ffffff' : '#475569';
+        ctx.fillStyle = flash ? '#ffffff' : bp >= 3 ? '#334155' : '#475569';
         ctx.beginPath();
         ctx.moveTo(28, -28);
         ctx.lineTo(168, -118 + pulse * 2.5);
@@ -3184,7 +4449,7 @@ export class BattleEngine {
         ctx.closePath();
         ctx.fill();
         ctx.stroke();
-        ctx.strokeStyle = '#94a3b8';
+        ctx.strokeStyle = bp >= 3 ? '#f97316' : '#94a3b8';
         ctx.lineWidth = 4;
         ctx.beginPath();
         ctx.moveTo(40, -18);
@@ -3202,7 +4467,7 @@ export class BattleEngine {
       ctx.fill();
       ctx.stroke();
       // Glowing furnace belly core
-      ctx.fillStyle = this.bossPhase >= 3 ? '#ef4444' : '#f97316';
+      ctx.fillStyle = bp >= 3 ? '#ef4444' : '#f97316';
       ctx.beginPath();
       ctx.roundRect(-36, -6, 62, 86, 18);
       ctx.fill();
@@ -3260,24 +4525,22 @@ export class BattleEngine {
         ctx.restore();
       };
 
-      if (this.bossPhase >= 3 && !isKo) {
-        // 3 DISTINCT STEEL DRAGON HEADS!
+      if (bp >= 3 && !isKo) {
         drawDragonHead(-28, -96 + Math.sin(this.bossAnim * 5) * 9, 0.78, true);
         drawDragonHead(-28, 72 + Math.cos(this.bossAnim * 5) * 9, 0.78, false);
         drawDragonHead(-48, -12, 0.96, true);
       } else {
-        drawDragonHead(-32, -48, 1.05, this.bossPhase >= 2);
+        drawDragonHead(-32, -48, 1.05, bp >= 2);
       }
     } else {
-      // Astra Sphinx
-      // Wings
+      // Astra Sphinx (Phase 2 expands emerald scarab crest; Phase 3 radiant golden sun wings!)
       for (const side of [-1, 1]) {
         ctx.save();
         ctx.scale(side, 1);
-        ctx.fillStyle = flash ? '#ffffff' : '#eab308';
+        ctx.fillStyle = flash ? '#ffffff' : bp >= 3 ? '#fef08a' : '#eab308';
         ctx.beginPath();
         ctx.moveTo(46, -10);
-        ctx.lineTo(156, -78 + pulse);
+        ctx.lineTo(bp >= 3 ? 182 : 156, -86 + pulse);
         ctx.lineTo(138, 18);
         ctx.lineTo(54, 42);
         ctx.closePath();
@@ -3288,27 +4551,27 @@ export class BattleEngine {
       // Rotating prism halo
       ctx.save();
       ctx.translate(0, -110);
-      ctx.rotate(this.bossAnim * 1.4);
-      ctx.strokeStyle = '#facc15';
+      ctx.rotate(this.bossAnim * (bp >= 2 ? 2.2 : 1.4));
+      ctx.strokeStyle = bp >= 3 ? '#ffffff' : '#facc15';
       ctx.lineWidth = 7;
       ctx.strokeRect(-26, -26, 52, 52);
       ctx.rotate(Math.PI / 4);
       ctx.strokeRect(-26, -26, 52, 52);
       ctx.restore();
       // Cobalt body
-      ctx.fillStyle = flash ? '#ffffff' : '#1d4ed8';
+      ctx.fillStyle = flash ? '#ffffff' : bp >= 3 ? '#312e81' : '#1d4ed8';
       ctx.beginPath();
       ctx.arc(0, 0, 82, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
       // Gold headdress stripes
-      ctx.strokeStyle = '#facc15';
+      ctx.strokeStyle = bp >= 2 ? '#10b981' : '#facc15';
       ctx.lineWidth = 10;
       ctx.beginPath();
       ctx.arc(0, 0, 62, Math.PI * 0.9, Math.PI * 2.1);
       ctx.stroke();
       // Glowing amber eyes
-      ctx.fillStyle = '#facc15';
+      ctx.fillStyle = bp >= 3 ? '#ffffff' : '#facc15';
       ctx.strokeStyle = INK;
       ctx.lineWidth = 3;
       ctx.beginPath();
@@ -3556,6 +4819,50 @@ export class BattleEngine {
         ctx.beginPath();
         ctx.arc(0, 0, b.radius * 0.44, 0, Math.PI * 2);
         ctx.fill();
+      } else if (b.kind === 'mine') {
+        // Spiked steel sea-mine with blinking red LED
+        ctx.fillStyle = '#334155';
+        for (let i = 0; i < 8; i++) {
+          const ang = (i / 8) * Math.PI * 2;
+          ctx.beginPath();
+          ctx.moveTo(Math.cos(ang - 0.18) * (b.radius - 3), Math.sin(ang - 0.18) * (b.radius - 3));
+          ctx.lineTo(Math.cos(ang) * (b.radius + 9), Math.sin(ang) * (b.radius + 9));
+          ctx.lineTo(Math.cos(ang + 0.18) * (b.radius - 3), Math.sin(ang + 0.18) * (b.radius - 3));
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+        }
+        ctx.fillStyle = '#475569';
+        ctx.beginPath();
+        ctx.arc(0, 0, b.radius, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = Math.floor(this.elapsed * 8) % 2 === 0 ? '#ef4444' : '#fca5a5';
+        ctx.beginPath();
+        ctx.arc(0, 0, b.radius * 0.36, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (b.kind === 'parachute') {
+        // Parachute canopy + hanging bomb (pink when parryable!)
+        ctx.strokeStyle = INK;
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.moveTo(-20, -24);
+        ctx.lineTo(-4, -4);
+        ctx.moveTo(20, -24);
+        ctx.lineTo(4, -4);
+        ctx.stroke();
+        ctx.lineWidth = 4;
+        ctx.fillStyle = b.parryable ? '#ff2e97' : '#fef3c7';
+        ctx.beginPath();
+        ctx.arc(0, -22, 22, Math.PI, 0, false);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = b.parryable ? '#f472b6' : '#1e293b';
+        ctx.beginPath();
+        ctx.arc(0, 4, b.radius * 0.72, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
       } else {
         ctx.beginPath();
         ctx.arc(0, 0, b.radius, 0, Math.PI * 2);

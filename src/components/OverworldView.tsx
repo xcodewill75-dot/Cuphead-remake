@@ -7,6 +7,7 @@ import {
   Crown,
   Home,
   Lock,
+  Plane,
   Play,
   Settings,
   ShoppingBag,
@@ -170,7 +171,7 @@ export const OverworldView: React.FC<OverworldViewProps> = ({
   const selectedRec = selectedBossId ? save.bosses[selectedBossId] : null;
   const expertOpen = selectedBossId ? isExpertUnlocked(save, selectedBossId) : false;
 
-  const islandBosses = BOSSES.filter((b) => b.island === save.currentIsland);
+  const islandBosses = BOSSES.filter((b) => b.island === save.currentIsland && !b.isPlane);
   const clearedRegular = islandBosses.filter((b) => save.bosses[b.id].regular).length;
   const clearedExpert = islandBosses.filter((b) => save.bosses[b.id].expert).length;
   const totalIslandBosses = islandBosses.length;
@@ -354,6 +355,12 @@ export const OverworldView: React.FC<OverworldViewProps> = ({
                   <div className="mb-1 inline-flex items-center gap-1 rounded-md bg-amber-400 px-2 py-0.5 text-[10px] font-black uppercase tracking-wide text-[#0e1117]">
                     <Crown className="h-3 w-3" />
                     <span>Финальный босс</span>
+                  </div>
+                )}
+                {selectedBoss.isPlane && (
+                  <div className="mb-1 inline-flex items-center gap-1 rounded-md bg-sky-400 px-2 py-0.5 text-[10px] font-black uppercase tracking-wide text-[#0e1117]">
+                    <Plane className="h-3 w-3" />
+                    <span>Бой на самолёте</span>
                   </div>
                 )}
                 <div className="text-xs font-semibold text-white/85">{selectedBoss.arenaName}</div>

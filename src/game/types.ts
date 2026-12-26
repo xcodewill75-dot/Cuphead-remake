@@ -7,6 +7,7 @@ export type BossId =
   | 'chrono_titan'
   | 'nitro_kraken'
   | 'astra_sphinx'
+  | 'sky_baron'
   | 'neon_clown'
   | 'magma_golem'
   | 'vortex_bird'
@@ -24,6 +25,7 @@ export type WeaponId =
   | 'lobber';
 
 export type CharmId =
+  | 'astral_cookie'
   | 'extra_heart'
   | 'smoke_dash'
   | 'auto_parry'
@@ -61,6 +63,7 @@ export interface BossDef {
   id: BossId;
   island: 1 | 2;
   isFinal?: boolean;
+  isPlane?: boolean;
   name: string;
   arenaName: string;
   subtitle: string;

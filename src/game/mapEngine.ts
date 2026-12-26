@@ -16,6 +16,7 @@ export interface MapNode {
   targetIsland?: 1 | 2;
   locked?: boolean;
   isFinal?: boolean;
+  isPlane?: boolean;
 }
 
 const WORLD_W = 1280;
@@ -193,6 +194,7 @@ export class OverworldEngine {
         expertCleared: rec.expert,
         portrait: b.portrait,
         isFinal: b.isFinal,
+        isPlane: b.isPlane,
       });
     }
 
@@ -450,11 +452,13 @@ export class OverworldEngine {
           [0, 1], // tutorial - shop
           [0, 2], // tutorial - volt
           [1, 2], // shop - volt
+          [0, 6], // tutorial - sky_baron
+          [6, 4], // sky_baron - kraken
           [2, 3], // volt - chrono
           [2, 4], // volt - kraken
           [3, 5], // chrono - astra
           [4, 5], // kraken - astra
-          [5, 6], // astra - ship
+          [5, 7], // astra - ship
         ];
     ctx.strokeStyle = isIsland2 ? '#94a3b8' : '#ffffff';
     ctx.lineWidth = 22;
@@ -561,6 +565,35 @@ export class OverworldEngine {
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
         ctx.fillText(n.kind === 'shop' ? '₽' : '★', 0, 2);
+      }
+
+      // Sky plane boss cloud halo & wings
+      if (n.isPlane) {
+        ctx.save();
+        ctx.strokeStyle = '#e0f2fe';
+        ctx.lineWidth = 4;
+        ctx.setLineDash([7, 6]);
+        ctx.beginPath();
+        ctx.arc(0, 0, (isNear ? baseR + 13 : baseR + 9), 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        // Tiny golden biplane wing emblem above medallion
+        ctx.fillStyle = '#38bdf8';
+        ctx.strokeStyle = INK;
+        ctx.lineWidth = 2.8;
+        ctx.beginPath();
+        ctx.moveTo(-20, -baseR - 4);
+        ctx.lineTo(0, -baseR - 14);
+        ctx.lineTo(20, -baseR - 4);
+        ctx.lineTo(0, -baseR - 1);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = '#facc15';
+        ctx.beginPath();
+        ctx.arc(0, -baseR - 7, 4, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
       }
 
       // Final boss crown icon
@@ -744,6 +777,174 @@ export class OverworldEngine {
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
     ctx.strokeStyle = INK;
+
+    if (this.save.equippedCharm === 'astral_cookie') {
+      // Exact Ms. Chalice-inspired heroine from attached reference photo
+      // Pale-yellow stick legs + rounded golden-orange flat shoes
+      ctx.lineWidth = 6.8;
+      ctx.strokeStyle = INK;
+      ctx.beginPath();
+      ctx.moveTo(-5, -14);
+      ctx.lineTo(-8 - swing * 0.75, -4);
+      ctx.moveTo(6, -14);
+      ctx.lineTo(8 + swing * 0.75, -4);
+      ctx.stroke();
+      ctx.lineWidth = 3.4;
+      ctx.strokeStyle = '#fef08a';
+      ctx.stroke();
+
+      ctx.lineWidth = 2.8;
+      ctx.strokeStyle = INK;
+      ctx.fillStyle = '#f59e0b';
+      ctx.beginPath();
+      ctx.ellipse(-11 - swing * 0.75, -3, 10, 5.2, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#fbbf24';
+      ctx.beginPath();
+      ctx.ellipse(10 + swing * 0.75, -3, 10.5, 5.2, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      // Sky-blue ruffled skirt/shorts
+      ctx.fillStyle = '#38bdf8';
+      ctx.strokeStyle = INK;
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(-11, -20);
+      ctx.lineTo(11, -20);
+      ctx.quadraticCurveTo(15, -13, 11, -10);
+      ctx.quadraticCurveTo(5, -12, 0, -9);
+      ctx.quadraticCurveTo(-5, -12, -11, -10);
+      ctx.quadraticCurveTo(-15, -13, -11, -20);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      // Slim black torso
+      ctx.fillStyle = '#0e1117';
+      ctx.beginPath();
+      ctx.roundRect(-9, -30, 18, 12, 5);
+      ctx.fill();
+      ctx.stroke();
+
+      // Rubber-hose arms & puffy white gloves
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.arc(-13, -21 - swing * 0.4, 6.2, 0, Math.PI * 2);
+      ctx.arc(13, -21 + swing * 0.4, 6.2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      // Golden-amber wavy S-curl back handle
+      ctx.lineWidth = 9;
+      ctx.strokeStyle = INK;
+      ctx.beginPath();
+      ctx.moveTo(-13, -51);
+      ctx.bezierCurveTo(-28, -56, -24, -36, -13, -34);
+      ctx.stroke();
+      ctx.lineWidth = 4.6;
+      ctx.strokeStyle = '#f59e0b';
+      ctx.stroke();
+
+      // Gold/orange-and-white striped straight/slightly-tilted straw
+      ctx.lineWidth = 9.2;
+      ctx.strokeStyle = INK;
+      ctx.beginPath();
+      ctx.moveTo(-5, -57);
+      ctx.lineTo(-10, -72);
+      ctx.stroke();
+      ctx.lineWidth = 5.6;
+      ctx.strokeStyle = '#fefce8';
+      ctx.stroke();
+      ctx.strokeStyle = '#f59e0b';
+      ctx.setLineDash([4.5, 4.5]);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // Warm cream/pale-yellow ceramic chalice head
+      ctx.lineWidth = 3.2;
+      ctx.strokeStyle = INK;
+      ctx.fillStyle = '#fef08a';
+      ctx.beginPath();
+      ctx.moveTo(-18, -54);
+      ctx.quadraticCurveTo(-20, -28, 0, -27);
+      ctx.quadraticCurveTo(20, -28, 18, -54);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      // Warm amber cel shadow
+      ctx.fillStyle = '#fde047';
+      ctx.beginPath();
+      ctx.moveTo(-16, -52);
+      ctx.quadraticCurveTo(-17, -30, -1, -29);
+      ctx.quadraticCurveTo(-8, -36, -8, -52);
+      ctx.closePath();
+      ctx.fill();
+
+      // Golden-amber wide top rim band
+      ctx.fillStyle = '#f59e0b';
+      ctx.beginPath();
+      ctx.roundRect(-19.5, -59, 39, 7, 3.5);
+      ctx.fill();
+      ctx.stroke();
+
+      // Huge adjoining white pie-cut cartoon eyes + cute eyelashes
+      ctx.fillStyle = '#ffffff';
+      ctx.lineWidth = 2.3;
+      ctx.beginPath();
+      ctx.ellipse(3, -44, 7.6, 9, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.ellipse(13.2, -44, 5.4, 8.6, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = INK;
+      ctx.beginPath();
+      ctx.ellipse(6.5, -44, 2.8, 5.5, 0, 0, Math.PI * 2);
+      ctx.ellipse(15.2, -44, 2.1, 4.9, 0, 0, Math.PI * 2);
+      ctx.fill();
+      // Curved eyelashes on outer left eye corner
+      ctx.strokeStyle = INK;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(-3.5, -48);
+      ctx.lineTo(-7.5, -51.5);
+      ctx.moveTo(-4, -44.5);
+      ctx.lineTo(-8.2, -46);
+      ctx.stroke();
+
+      // Golden-orange button nose
+      ctx.fillStyle = '#f59e0b';
+      ctx.beginPath();
+      ctx.ellipse(12.5, -35, 3.4, 2.3, -0.2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      // Tiny cheek freckle
+      ctx.fillStyle = INK;
+      ctx.beginPath();
+      ctx.arc(-9.5, -36.5, 1.3, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Cheerful open grin with red tongue
+      ctx.fillStyle = INK;
+      ctx.beginPath();
+      ctx.moveTo(-7.5, -35);
+      ctx.quadraticCurveTo(0, -30, 7.5, -33);
+      ctx.quadraticCurveTo(2.5, -26.5, -5, -29);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = '#ef4444';
+      ctx.beginPath();
+      ctx.ellipse(-2, -30, 3.8, 2.2, 0.3, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.restore();
+      return;
+    }
 
     // White stick legs + chunky brown shoes
     ctx.lineWidth = 7;

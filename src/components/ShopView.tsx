@@ -124,72 +124,100 @@ const WeaponPotionSvg: React.FC<{ color: string; accent: string; selected: boole
   </svg>
 );
 
-/** Ornate crystal elixir SVG for central abilities / charms */
-const CharmPotionSvg: React.FC<{ color: string; accent: string; selected: boolean }> = ({
-  color,
-  accent,
-  selected,
-}) => (
-  <svg
-    viewBox="0 0 72 86"
-    className={`h-full w-full drop-shadow-[0_4px_0_rgba(14,17,23,0.45)] transition-transform duration-150 ${
-      selected ? 'scale-110' : ''
-    }`}
-    aria-hidden="true"
-  >
-    {selected && <circle cx="36" cy="50" r="31" fill={color} opacity="0.34" />}
-    {/* Gold gem stopper */}
-    <polygon
-      points="36,3 45,12 39,19 33,19 27,12"
-      fill="#facc15"
-      stroke="#0e1117"
-      strokeWidth="3.2"
-      strokeLinejoin="round"
-    />
-    {/* Ornate collar */}
-    <rect
-      x="24"
-      y="18"
-      width="24"
-      height="7"
-      rx="3.5"
-      fill="#fbbf24"
-      stroke="#0e1117"
-      strokeWidth="3.2"
-    />
-    {/* Diamond-cut potion vial */}
-    <polygon
-      points="27,25 45,25 60,46 48,79 24,79 12,46"
-      fill="#fefce8"
-      stroke="#0e1117"
-      strokeWidth="3.5"
-      strokeLinejoin="round"
-    />
-    {/* Inner glowing ability potion */}
-    <polygon
-      points="17,48 55,48 45,75 27,75"
-      fill={color}
-      stroke="#0e1117"
-      strokeWidth="2.4"
-      strokeLinejoin="round"
-    />
-    {/* Top glow band */}
-    <polygon points="21,42 51,42 55,48 17,48" fill={accent} opacity="0.85" />
-    {/* Facet highlight */}
-    <path
-      d="M25 32 L18 46 L26 69"
-      fill="none"
-      stroke="#ffffff"
-      strokeWidth="3.6"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      opacity="0.8"
-    />
-    {/* Center shield spark */}
-    <circle cx="36" cy="60" r="7.5" fill="#ffffff" stroke="#0e1117" strokeWidth="2.2" />
-    <circle cx="36" cy="60" r="3" fill={color} />
-  </svg>
-);
+/** Ornate crystal elixir SVG for central abilities / charms (or golden Astral Cookie!) */
+const CharmPotionSvg: React.FC<{
+  color: string;
+  accent: string;
+  selected: boolean;
+  isCookie?: boolean;
+}> = ({ color, accent, selected, isCookie }) =>
+  isCookie ? (
+    <svg
+      viewBox="0 0 72 86"
+      className={`h-full w-full drop-shadow-[0_4px_0_rgba(14,17,23,0.45)] transition-transform duration-150 ${
+        selected ? 'scale-110' : ''
+      }`}
+      aria-hidden="true"
+    >
+      <circle cx="36" cy="48" r={selected ? 33 : 29} fill="#fef08a" opacity={selected ? 0.55 : 0.3} />
+      {/* Golden radiant star-cookie */}
+      <circle cx="36" cy="48" r="24" fill="#fbbf24" stroke="#0e1117" strokeWidth="3.8" />
+      <circle cx="36" cy="48" r="18" fill="#fef08a" opacity="0.65" />
+      {/* Sky-blue icing chips matching her skirt & gold stars */}
+      <circle cx="28" cy="40" r="3.6" fill="#38bdf8" stroke="#0e1117" strokeWidth="1.8" />
+      <circle cx="44" cy="43" r="3.2" fill="#f97316" stroke="#0e1117" strokeWidth="1.8" />
+      <circle cx="32" cy="56" r="3.4" fill="#ec4899" stroke="#0e1117" strokeWidth="1.8" />
+      <circle cx="45" cy="56" r="2.8" fill="#38bdf8" stroke="#0e1117" strokeWidth="1.6" />
+      {/* Top sparkle crown */}
+      <path
+        d="M36 6 L39 15 L48 18 L39 21 L36 30 L33 21 L24 18 L33 15 Z"
+        fill="#fef08a"
+        stroke="#0e1117"
+        strokeWidth="2.4"
+        strokeLinejoin="round"
+      />
+    </svg>
+  ) : (
+    <svg
+      viewBox="0 0 72 86"
+      className={`h-full w-full drop-shadow-[0_4px_0_rgba(14,17,23,0.45)] transition-transform duration-150 ${
+        selected ? 'scale-110' : ''
+      }`}
+      aria-hidden="true"
+    >
+      {selected && <circle cx="36" cy="50" r="31" fill={color} opacity="0.34" />}
+      {/* Gold gem stopper */}
+      <polygon
+        points="36,3 45,12 39,19 33,19 27,12"
+        fill="#facc15"
+        stroke="#0e1117"
+        strokeWidth="3.2"
+        strokeLinejoin="round"
+      />
+      {/* Ornate collar */}
+      <rect
+        x="24"
+        y="18"
+        width="24"
+        height="7"
+        rx="3.5"
+        fill="#fbbf24"
+        stroke="#0e1117"
+        strokeWidth="3.2"
+      />
+      {/* Diamond-cut potion vial */}
+      <polygon
+        points="27,25 45,25 60,46 48,79 24,79 12,46"
+        fill="#fefce8"
+        stroke="#0e1117"
+        strokeWidth="3.5"
+        strokeLinejoin="round"
+      />
+      {/* Inner glowing ability potion */}
+      <polygon
+        points="17,48 55,48 45,75 27,75"
+        fill={color}
+        stroke="#0e1117"
+        strokeWidth="2.4"
+        strokeLinejoin="round"
+      />
+      {/* Top glow band */}
+      <polygon points="21,42 51,42 55,48 17,48" fill={accent} opacity="0.85" />
+      {/* Facet highlight */}
+      <path
+        d="M25 32 L18 46 L26 69"
+        fill="none"
+        stroke="#ffffff"
+        strokeWidth="3.6"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        opacity="0.8"
+      />
+      {/* Center shield spark */}
+      <circle cx="36" cy="60" r="7.5" fill="#ffffff" stroke="#0e1117" strokeWidth="2.2" />
+      <circle cx="36" cy="60" r="3" fill={color} />
+    </svg>
+  );
 
 export const ShopView: React.FC<ShopViewProps> = ({
   save,
@@ -774,6 +802,7 @@ export const ShopView: React.FC<ShopViewProps> = ({
                           color={charm.color}
                           accent={charm.accent}
                           selected={isSelected}
+                          isCookie={charm.id === 'astral_cookie'}
                         />
                       </div>
                       <span
