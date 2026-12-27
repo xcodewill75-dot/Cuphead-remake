@@ -1,5 +1,7 @@
 import { arcadeAudio } from './audio';
 import { getWeapon } from './catalog';
+import { drawMugmanCharacter } from './coopRender';
+import { applyVintageFilmOverlay } from './vintageFilm';
 import {
   BattleHudSnapshot,
   BattleResult,
@@ -1826,6 +1828,12 @@ export class RunGunEngine {
 
     ctx.restore();
     ctx.restore();
+
+    applyVintageFilmOverlay(ctx, cw, ch, this.worldTime, {
+      vignette: 0.48,
+      filmGate: true,
+      artifacts: this.opts.graphics !== 'low',
+    });
   }
 
   private drawTutorialBackdrop(ctx: CanvasRenderingContext2D): void {
@@ -2370,98 +2378,32 @@ export class RunGunEngine {
   private drawPlayer(ctx: CanvasRenderingContext2D): void {
     const blink = this.invulnTimer > 0 && Math.floor(this.invulnTimer * 18) % 2 === 0;
     const smokeGhost = this.hasSmokeDash && this.dashTimer > 0;
-    if (blink && !smokeGhost) return;
-
-    ctx.save();
-    ctx.translate(this.px, this.py + 58 + (this.ducking ? 12 : 0));
-    if (smokeGhost) ctx.globalAlpha = 0.42;
-    ctx.scale(this.facing * 1.22, 1.22 * (this.ducking ? 0.72 : 1));
-    ctx.translate(0, -58);
-
-    const bob = this.grounded && Math.abs(this.pvx) > 15 ? Math.sin(this.walkAnim) * 4 : 0;
-    ctx.strokeStyle = INK;
-    ctx.lineWidth = 4;
-
-    const legSwing = this.grounded && Math.abs(this.pvx) > 15 ? Math.sin(this.walkAnim) * 14 : 0;
-    ctx.strokeStyle = INK;
-    ctx.lineWidth = 10;
-    ctx.lineCap = 'round';
-    ctx.beginPath();
-    ctx.moveTo(-7, 24);
-    ctx.lineTo(-9 - legSwing, 48);
-    ctx.moveTo(7, 24);
-    ctx.lineTo(9 + legSwing, 48);
-    ctx.stroke();
-    ctx.strokeStyle = this.isChalice ? '#fef08a' : '#e2e8f0';
-    ctx.lineWidth = 5;
-    ctx.stroke();
-    ctx.strokeStyle = INK;
-    ctx.lineWidth = 4;
-
-    ctx.fillStyle = this.isChalice ? '#f59e0b' : '#78350f';
-    ctx.beginPath();
-    ctx.ellipse(-6 - legSwing, 52, 13, 8, 0, 0, Math.PI * 2);
-    ctx.ellipse(12 + legSwing, 52, 13, 8, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
-
-    ctx.fillStyle = this.isChalice ? '#38bdf8' : '#ef4444';
-    ctx.beginPath();
-    ctx.roundRect(-16, 12 + bob, 32, 16, 7);
-    ctx.fill();
-    ctx.stroke();
-
-    ctx.fillStyle = INK;
-    ctx.beginPath();
-    ctx.ellipse(0, 6 + bob, 14, 12, 0, 0, Math.PI * 2);
-    ctx.fill();
-
-    ctx.fillStyle = '#ffffff';
-    ctx.beginPath();
-    ctx.arc(24, 4 + bob, 9, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
-
-    ctx.fillStyle = this.isChalice ? '#fde68a' : '#f1f5f9';
-    ctx.beginPath();
-    ctx.moveTo(-26, -34 + bob);
-    ctx.lineTo(26, -34 + bob);
-    ctx.quadraticCurveTo(28, 2 + bob, 0, 2 + bob);
-    ctx.quadraticCurveTo(-28, 2 + bob, -26, -34 + bob);
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
-
-    ctx.fillStyle = '#ffffff';
-    ctx.beginPath();
-    ctx.moveTo(-6, -34 + bob);
-    ctx.lineTo(-14, -56 + bob);
-    ctx.lineTo(-4, -58 + bob);
-    ctx.lineTo(4, -34 + bob);
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
-    ctx.fillStyle = this.isChalice ? '#f59e0b' : '#ef4444';
-    ctx.fillRect(-12, -52 + bob, 11, 6);
-
-    ctx.fillStyle = '#ffffff';
-    ctx.beginPath();
-    ctx.ellipse(4, -18 + bob, 10, 13, 0, 0, Math.PI * 2);
-    ctx.ellipse(18, -18 + bob, 8, 12, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
-    ctx.fillStyle = INK;
-    ctx.beginPath();
-    ctx.ellipse(7, -18 + bob, 4, 7, 0, 0, Math.PI * 2);
-    ctx.ellipse(20, -18 + bob, 3.5, 6.5, 0, 0, Math.PI * 2);
-    ctx.fill();
-
-    ctx.fillStyle = this.isChalice ? '#f59e0b' : '#ef4444';
-    ctx.beginPath();
-    ctx.arc(24, -10 + bob, 5, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
-
-    ctx.restore();
+    drawMugmanCharacter({
+      ctx,
+      x: this.px,
+      y: this.py + 58 + (this.ducking ? 12 : 0),
+      facing: this.facing,
+      squashX: 1,
+      squashY: 1,
+      ducking: this.ducking,
+      onGround: this.grounded,
+      pvx: this.pvx,
+      pvy: this.pvy,
+      isDashing: this.dashTimer > 0,
+      isSmokeDash: smokeGhost,
+      hurtRecoil: 0,
+      shootRecoil: this.shootCd > 0.08 ? 1 : 0,
+      muzzleFlash: this.shootCd > 0.09 ? 1 : 0,
+      parryFlash: 0,
+      exCharge: 0,
+      runCycle: this.walkAnim,
+      elapsed: this.worldTime,
+      blinking: false,
+      weaponColor: '#ffffff',
+      isMugman: false,
+      isChalice: this.isChalice,
+      invulnFlash: blink && !smokeGhost,
+      scale: 1.24,
+    });
   }
 }

@@ -318,15 +318,11 @@ export const OverworldView: React.FC<OverworldViewProps> = ({
   const totalIslandBosses = islandBosses.length;
 
   return (
-    <div
-      className={`relative h-[100dvh] w-full overflow-hidden ${
-        save.currentIsland === 3 ? 'bg-rose-950' : save.currentIsland === 2 ? 'bg-indigo-950' : 'bg-sky-400'
-      }`}
-    >
+    <div className="relative h-[100dvh] w-full overflow-hidden bg-[#0c0c0a]">
       <canvas
         ref={canvasRef}
         onPointerDown={handleCanvasPointer}
-        className="h-full w-full cursor-pointer"
+        className="disney-1930-canvas h-full w-full cursor-pointer"
       />
 
       {/* Top HUD Bar */}

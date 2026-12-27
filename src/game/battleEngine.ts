@@ -3,6 +3,7 @@ import { AiCompanionGameState, AiObstacleTelemetry } from './aiTypes';
 import { ASSETS, BOSSES, DIFFICULTY_META, getBoss, getWeapon } from './catalog';
 import { drawMugmanCharacter, drawMugmanPlane, drawPlayerGhost } from './coopRender';
 import { NetBattleSnapshot, NetBullet, NetPlayerPose } from './netTypes';
+import { applyVintageFilmOverlay } from './vintageFilm';
 import {
   BattleHudSnapshot,
   BattleResult,
@@ -969,21 +970,28 @@ export class BattleEngine {
     this.p1Ghost.x = p1.ghostX;
     this.p1Ghost.y = p1.ghostY;
 
-    // P2 (Mugman - Guest's character)
+    // P2 (Mugman - Guest's character: keep local prediction responsive!)
     this.coopActive = true;
     const p2 = snap.p2;
     this.netTargetP2 = { x: p2.x, y: p2.y, vx: p2.vx, vy: p2.vy };
-    if (firstSync || Math.hypot(p2.x - this.p2.x, p2.y - this.p2.y) > 160) {
+    const p2Drift = Math.hypot(p2.x - this.p2.x, p2.y - this.p2.y);
+    if (firstSync || p2Drift > 150) {
       this.p2.x = p2.x;
       this.p2.y = p2.y;
+      this.p2.vx = p2.vx;
+      this.p2.vy = p2.vy;
+      this.p2.onGround = p2.onGround;
+      this.p2.facing = p2.facing;
+    } else if (this.p2.hp <= 0 || p2.hp <= 0 || p2.ghostActive) {
+      this.p2.x = p2.x;
+      this.p2.y = p2.y;
+      this.p2.vx = p2.vx;
+      this.p2.vy = p2.vy;
+      this.p2.onGround = p2.onGround;
+      this.p2.facing = p2.facing;
     }
-    this.p2.vx = p2.vx;
-    this.p2.vy = p2.vy;
-    this.p2.facing = p2.facing;
     this.p2.aimX = p2.aimX;
     this.p2.aimY = p2.aimY;
-    this.p2.onGround = p2.onGround;
-    this.p2.ducking = p2.ducking;
     this.p2.planeTilt = p2.planeTilt;
     this.p2.invulnTimer = p2.invulnTimer;
     this.p2.hp = p2.hp;
@@ -1254,7 +1262,96 @@ export class BattleEngine {
         this.py += (ty - this.py) * blend;
         if (Math.abs(this.pvx) > 18) this.runCycle += dt * 13;
       }
-      if (this.netTargetP2) {
+      // Instant local client-side prediction for Guest (Mugman) — eliminates round-trip input lag!
+      if (this.p2.hp > 0 && !this.p2Ghost.active && this.bossDeadTimer <= 0) {
+        const gmx = Math.abs(this.input.moveX) > 0.14 ? this.input.moveX : 0;
+        const gmy = Math.abs(this.input.moveY) > 0.14 ? this.input.moveY : 0;
+        const p = this.p2;
+        if (p.dashCd > 0) p.dashCd = Math.max(0, p.dashCd - dt);
+        if (this.isPlane) {
+          p.facing = 1;
+          p.dashTimer = Math.max(0, p.dashTimer - dt);
+          if (this.input.dashPressed && p.dashCd <= 0) {
+            p.dashTimer = DASH_DURATION;
+            p.dashCd = DASH_COOLDOWN;
+            arcadeAudio.dash();
+          }
+          const spd = p.dashTimer > 0 ? DASH_SPEED * 0.72 : PLAYER_SPEED * 0.95;
+          p.vx = gmx * spd;
+          p.vy = gmy * spd;
+          p.x = Math.max(58, Math.min(ARENA_W - 120, p.x + p.vx * dt));
+          p.y = Math.max(76, Math.min(ARENA_H - 76, p.y + p.vy * dt));
+          p.planeTilt += (gmy * 0.24 - p.planeTilt) * Math.min(1, dt * 14);
+        } else {
+          if (Math.abs(gmx) > 0.14) p.facing = gmx > 0 ? 1 : -1;
+          p.ducking = Boolean(this.input.duckHeld && p.dashTimer <= 0);
+          if (this.input.dashPressed && p.dashCd <= 0) {
+            p.dashTimer = DASH_DURATION;
+            p.dashCd = DASH_COOLDOWN;
+            p.vy = 0;
+            arcadeAudio.dash();
+          }
+          if (p.dashTimer > 0) {
+            p.dashTimer = Math.max(0, p.dashTimer - dt);
+            p.vx = p.facing * DASH_SPEED;
+            p.vy = 0;
+          } else {
+            p.vx = p.ducking ? 0 : gmx * PLAYER_SPEED;
+            if (this.input.jumpPressed && p.onGround) {
+              if (p.ducking && p.y < GROUND_Y - 10) {
+                p.y += 14;
+                p.onGround = false;
+              } else {
+                p.vy = p.isChalice ? -780 : JUMP_VEL;
+                p.onGround = false;
+                arcadeAudio.jump();
+              }
+            }
+            if (!this.input.jumpHeld && p.vy < -320) p.vy *= 0.85;
+            p.vy += GRAVITY * dt;
+          }
+          const prevY = p.y;
+          p.x = Math.max(46, Math.min(ARENA_W - 46, p.x + p.vx * dt));
+          p.y += p.vy * dt;
+          let landed = false;
+          if (p.vy >= 0 && !this.input.duckHeld) {
+            for (const plat of this.platforms) {
+              if (p.x >= plat.x - 16 && p.x <= plat.x + plat.w + 16 && prevY <= plat.y + 18 && p.y >= plat.y - 4) {
+                p.y = plat.y;
+                p.vy = 0;
+                landed = true;
+                break;
+              }
+            }
+          }
+          if (p.y >= GROUND_Y) {
+            p.y = GROUND_Y;
+            p.vy = 0;
+            landed = true;
+          }
+          p.onGround = landed;
+        }
+        // Soft reconciliation against authoritative host snapshot (only when drift builds up)
+        if (this.netTargetP2) {
+          const tx2 = this.netTargetP2.x;
+          const ty2 = this.netTargetP2.y;
+          const dx = tx2 - p.x;
+          const dy = ty2 - p.y;
+          const dist = Math.hypot(dx, dy);
+          if (dist > 110) {
+            p.x = tx2;
+            p.y = ty2;
+          } else if (dist > 16) {
+            const corr = Math.min(1, dt * 8);
+            p.x += dx * corr;
+            p.y += dy * corr;
+          }
+        }
+        if (Math.abs(p.vx) > 18) p.runCycle += dt * 13;
+        // Consume edge flags locally after predicting
+        this.input.jumpPressed = false;
+        this.input.dashPressed = false;
+      } else if (this.netTargetP2) {
         const tx2 = this.netTargetP2.x + this.netTargetP2.vx * exClamp;
         const ty2 = this.netTargetP2.y + this.netTargetP2.vy * exClamp;
         this.p2.x += (tx2 - this.p2.x) * blend;
@@ -1350,7 +1447,7 @@ export class BattleEngine {
       this.updateParticles(dt);
       if (this.opts.netRole === 'host' && this.opts.onNetSnapshot) {
         this.netSyncTimer += dt;
-        if (this.netSyncTimer >= 0.05) {
+        if (this.netSyncTimer >= 0.03) {
           this.netSyncTimer = 0;
           this.opts.onNetSnapshot(this.exportNetSnapshot());
         }
@@ -1457,10 +1554,10 @@ export class BattleEngine {
       this.emitHud();
     }
 
-    // Host authoritative state broadcast (~25Hz)
+    // Host authoritative state broadcast (~40Hz for crisp online sync)
     if (this.opts.netRole === 'host' && this.opts.onNetSnapshot) {
       this.netSyncTimer += dt;
-      if (this.netSyncTimer >= 0.04) {
+      if (this.netSyncTimer >= 0.025) {
         this.netSyncTimer = 0;
         this.opts.onNetSnapshot(this.exportNetSnapshot());
       }
@@ -5109,21 +5206,11 @@ export class BattleEngine {
 
     ctx.restore();
 
-    // Subtle Cuphead-style theater edge vignette for richer contrast
-    if (this.opts.graphics !== 'low') {
-      const vig = ctx.createRadialGradient(
-        cw * 0.5,
-        ch * 0.46,
-        Math.min(cw, ch) * 0.34,
-        cw * 0.5,
-        ch * 0.5,
-        Math.max(cw, ch) * 0.78
-      );
-      vig.addColorStop(0, 'rgba(14, 17, 23, 0)');
-      vig.addColorStop(1, 'rgba(14, 17, 23, 0.24)');
-      ctx.fillStyle = vig;
-      ctx.fillRect(0, 0, cw, ch);
-    }
+    applyVintageFilmOverlay(ctx, cw, ch, this.elapsed, {
+      vignette: 0.48,
+      filmGate: true,
+      artifacts: this.opts.graphics !== 'low',
+    });
   }
 
   private drawArenaBackground(ctx: CanvasRenderingContext2D): void {
@@ -6136,319 +6223,53 @@ export class BattleEngine {
       return;
     }
 
-    // Animation transforms (lean, bob, stride, arms, straw sway)
-    let tilt = 0;
-    if (isDashing) tilt = 0.34;
-    else if (isRunning) tilt = 0.16;
-    else if (isJumping) tilt = -0.1;
-    else if (isFalling) tilt = 0.14;
-    else if (this.hurtRecoil > 0) tilt = -0.28 * this.hurtRecoil;
-
-    const bob = isRunning
-      ? -Math.abs(Math.sin(runPhase)) * 7.5
-      : this.ducking
-        ? 14
-        : isDashing
-          ? -3
-          : idleBreathe * 2.1;
-
-    const legA = isRunning ? Math.sin(runPhase) * 14 : isJumping ? -8 : isFalling ? 9 : isDashing ? -16 : 0;
-    const legB = isRunning ? -Math.sin(runPhase) * 14 : isJumping ? 10 : isFalling ? -6 : isDashing ? 12 : 0;
-    const armBackSwing = isRunning ? -Math.sin(runPhase) * 12 : isDashing ? -10 : 0;
-    const armFrontLift = this.muzzleFlash > 0 || this.shootRecoil > 0 ? -4 : isRunning ? Math.sin(runPhase) * 10 : 0;
-    const strawSway = isDashing ? -10 : isRunning ? -6 + Math.sin(runPhase) * 3 : Math.sin(this.elapsed * 4) * 2.5;
+    // Unified 1930s Disney Steamboat Willie rubber-hose Cuphead renderer!
+    void isRunning;
+    void isJumping;
+    void isFalling;
+    void idleBreathe;
+    void runPhase;
     const blinking = !this.hurtRecoil && this.blinkTimer < 0 && this.parryFlash <= 0;
-
-    ctx.save();
-    ctx.translate(this.px, this.py);
-    if (isSmokeDash) {
-      ctx.globalAlpha = 0.34;
-    }
-    ctx.scale(this.facing * this.squashX * 1.22, this.squashY * 1.22 * (this.ducking ? 0.78 : 1));
-    ctx.rotate(tilt);
-
-    ctx.lineJoin = 'round';
-    ctx.lineCap = 'round';
-    ctx.strokeStyle = INK;
-
-    // ── Back Leg & Chunky Brown Shoe ──
-    const legTopY = -20 + bob * 0.5;
-    const shoeBackX = -10 + legA;
-    const shoeBackY = isJumping ? -12 : isFalling ? -8 : isRunning ? -4 - Math.max(0, Math.cos(runPhase)) * 8 : -2;
-    ctx.lineWidth = 10;
-    ctx.strokeStyle = INK;
-    ctx.beginPath();
-    ctx.moveTo(-7, legTopY);
-    ctx.lineTo(shoeBackX, shoeBackY - 7);
-    ctx.stroke();
-    ctx.lineWidth = 5.5;
-    ctx.strokeStyle = '#e5e7eb';
-    ctx.stroke();
-
-    // Back chunky brown shoe
-    ctx.lineWidth = 4;
-    ctx.strokeStyle = INK;
-    ctx.fillStyle = '#92400e';
-    ctx.beginPath();
-    ctx.roundRect(shoeBackX - 11, shoeBackY - 12, 23, 14, [9, 10, 5, 5]);
-    ctx.fill();
-    ctx.stroke();
-    ctx.fillStyle = '#78350f';
-    ctx.fillRect(shoeBackX - 10, shoeBackY - 3, 21, 3.5);
-
-    // ── Front Leg & Chunky Brown Shoe ──
-    const shoeFrontX = 9 + legB;
-    const shoeFrontY = isJumping ? -6 : isFalling ? -11 : isRunning ? -4 - Math.max(0, -Math.cos(runPhase)) * 8 : -2;
-    ctx.lineWidth = 10;
-    ctx.strokeStyle = INK;
-    ctx.beginPath();
-    ctx.moveTo(7, legTopY);
-    ctx.lineTo(shoeFrontX, shoeFrontY - 7);
-    ctx.stroke();
-    ctx.lineWidth = 5.5;
-    ctx.strokeStyle = '#f1f5f9';
-    ctx.stroke();
-
-    // Front chunky brown shoe
-    ctx.lineWidth = 4;
-    ctx.strokeStyle = INK;
-    ctx.fillStyle = '#a16207';
-    ctx.beginPath();
-    ctx.roundRect(shoeFrontX - 9, shoeFrontY - 12, 25, 14, [9, 11, 5, 5]);
-    ctx.fill();
-    ctx.stroke();
-    ctx.fillStyle = '#78350f';
-    ctx.fillRect(shoeFrontX - 8, shoeFrontY - 3, 23, 3.5);
-
-    // ── Back Slim Black Arm & Puffy White Glove ──
-    ctx.strokeStyle = INK;
-    ctx.lineWidth = 9;
-    ctx.beginPath();
-    ctx.moveTo(-10, -40 + bob);
-    ctx.quadraticCurveTo(-20, -34 + bob, -18 + armBackSwing * 0.5, -24 + bob);
-    ctx.stroke();
-
-    // Back puffy white glove
-    ctx.lineWidth = 3.5;
-    ctx.fillStyle = '#ffffff';
-    ctx.beginPath();
-    ctx.arc(-18 + armBackSwing * 0.5, -22 + bob, 9.5, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
-    // Glove cuff
-    ctx.beginPath();
-    ctx.roundRect(-25 + armBackSwing * 0.5, -31 + bob, 14, 5.5, 3);
-    ctx.fill();
-    ctx.stroke();
-
-    // ── Bright Red Shorts ──
-    ctx.lineWidth = 4;
-    ctx.strokeStyle = INK;
-    ctx.fillStyle = '#dc2626';
-    ctx.beginPath();
-    ctx.roundRect(-16, -28 + bob * 0.7, 32, 16, [5, 5, 9, 9]);
-    ctx.fill();
-    ctx.stroke();
-
-    // ── Slim Black Torso ──
-    ctx.fillStyle = '#0e1117';
-    ctx.beginPath();
-    ctx.roundRect(-15, -45 + bob, 30, 22, 10);
-    ctx.fill();
-    ctx.stroke();
-
-    // ── Iconic White Ceramic Cup Handle (back/left side) ──
-    ctx.lineWidth = 13;
-    ctx.strokeStyle = INK;
-    ctx.beginPath();
-    ctx.arc(-22, -62 + bob, 12, Math.PI * 0.52, Math.PI * 1.48);
-    ctx.stroke();
-    ctx.lineWidth = 6.5;
-    ctx.strokeStyle = this.parryFlash > 0 ? '#ff2e97' : '#e2e8f0';
-    ctx.beginPath();
-    ctx.arc(-22, -62 + bob, 12, Math.PI * 0.52, Math.PI * 1.48);
-    ctx.stroke();
-
-    // ── Red-and-White Striped Bendy Straw (poking out top-back) ──
-    ctx.lineCap = 'round';
-    ctx.lineJoin = 'round';
-    ctx.strokeStyle = INK;
-    ctx.lineWidth = 15;
-    ctx.beginPath();
-    ctx.moveTo(-6, -80 + bob);
-    ctx.lineTo(-14 + strawSway * 0.4, -96 + bob);
-    ctx.lineTo(-30 + strawSway, -101 + bob);
-    ctx.stroke();
-
-    ctx.strokeStyle = '#ffffff';
-    ctx.lineWidth = 9.5;
-    ctx.beginPath();
-    ctx.moveTo(-6, -80 + bob);
-    ctx.lineTo(-14 + strawSway * 0.4, -96 + bob);
-    ctx.lineTo(-30 + strawSway, -101 + bob);
-    ctx.stroke();
-
-    ctx.strokeStyle = '#dc2626';
-    ctx.lineWidth = 9.5;
-    ctx.setLineDash([7, 7]);
-    ctx.beginPath();
-    ctx.moveTo(-6, -80 + bob);
-    ctx.lineTo(-14 + strawSway * 0.4, -96 + bob);
-    ctx.lineTo(-30 + strawSway, -101 + bob);
-    ctx.stroke();
-    ctx.setLineDash([]);
-
-    // ── White/Light-Grey Ceramic Cup Head ──
-    ctx.lineWidth = 4.2;
-    ctx.strokeStyle = INK;
-    ctx.fillStyle = this.parryFlash > 0 ? '#ff2e97' : '#f8fafc';
-    ctx.beginPath();
-    ctx.moveTo(-25, -80 + bob);
-    ctx.quadraticCurveTo(-26, -42 + bob, 0, -40 + bob);
-    ctx.quadraticCurveTo(26, -42 + bob, 26, -80 + bob);
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
-
-    // Soft cel shadow along left/bottom of ceramic cup
-    if (this.parryFlash <= 0) {
-      ctx.fillStyle = '#cbd5e1';
-      ctx.beginPath();
-      ctx.moveTo(-23, -76 + bob);
-      ctx.quadraticCurveTo(-23, -44 + bob, -1, -42 + bob);
-      ctx.quadraticCurveTo(-11, -50 + bob, -12, -76 + bob);
-      ctx.closePath();
-      ctx.fill();
-    }
-
-    // Wide curved white top rim opening
-    ctx.fillStyle = this.exCharge >= 100 ? '#fef08a' : '#f1f5f9';
-    ctx.strokeStyle = INK;
-    ctx.lineWidth = 3.8;
-    ctx.beginPath();
-    ctx.ellipse(0, -80 + bob, 26, 7.5, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
-    ctx.fillStyle = this.exCharge >= 100 ? '#facc15' : '#e2e8f0';
-    ctx.beginPath();
-    ctx.ellipse(0, -80 + bob, 19, 3.8, 0, 0, Math.PI * 2);
-    ctx.fill();
-
-    // ── HUGE Adjoining Pie-Cut Cartoon Eyes ──
-    if (blinking) {
-      ctx.strokeStyle = INK;
-      ctx.lineWidth = 4;
-      ctx.beginPath();
-      ctx.moveTo(-4, -64 + bob);
-      ctx.quadraticCurveTo(6, -61 + bob, 12, -64 + bob);
-      ctx.moveTo(12, -64 + bob);
-      ctx.quadraticCurveTo(19, -61 + bob, 24, -64 + bob);
-      ctx.stroke();
-    } else {
-      ctx.fillStyle = '#ffffff';
-      ctx.strokeStyle = INK;
-      ctx.lineWidth = 3.2;
-      // Left eye
-      ctx.beginPath();
-      ctx.ellipse(4, -65 + bob, 11.5, 13.5, 0, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
-      // Right eye (slightly narrower on perspective side)
-      ctx.beginPath();
-      ctx.ellipse(19, -65 + bob, 8.2, 12.8, 0, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
-
-      // Tall black pie-cut pupils
-      ctx.fillStyle = INK;
-      ctx.beginPath();
-      ctx.ellipse(9.5, -65 + bob, 4.2, 8.4, 0, 0, Math.PI * 2);
-      ctx.ellipse(22.5, -65 + bob, 3.2, 7.8, 0, 0, Math.PI * 2);
-      ctx.fill();
-      // Crisp pie-cut wedge notches
-      ctx.fillStyle = '#ffffff';
-      ctx.beginPath();
-      ctx.moveTo(9.5, -65 + bob);
-      ctx.lineTo(14, -68 + bob);
-      ctx.lineTo(14, -62 + bob);
-      ctx.closePath();
-      ctx.fill();
-    }
-
-    // ── Small Red Button Nose peeking off front cheek ──
-    ctx.fillStyle = '#dc2626';
-    ctx.strokeStyle = INK;
-    ctx.lineWidth = 2.8;
-    ctx.beginPath();
-    ctx.ellipse(18, -51 + bob, 5.2, 3.6, -0.25, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
-
-    // ── Big Cheerful Open Black Grin with Red Tongue ──
-    ctx.fillStyle = INK;
-    ctx.beginPath();
-    ctx.moveTo(-12, -52 + bob);
-    ctx.quadraticCurveTo(0, -44 + bob, 11, -48 + bob);
-    ctx.quadraticCurveTo(4, -38 + bob, -7, -42 + bob);
-    ctx.quadraticCurveTo(-15, -45 + bob, -12, -52 + bob);
-    ctx.fill();
-    // Red tongue inside grin
-    ctx.fillStyle = '#ef4444';
-    ctx.beginPath();
-    ctx.ellipse(-3, -43 + bob, 6.2, 3.6, 0.35, 0, Math.PI * 2);
-    ctx.fill();
-
-    // ── Front Slim Black Arm & Big Puffy White Shooting Glove ──
     const gunCol = getWeapon(this.activeWeapon).color;
-    const gx = 20 - this.shootRecoil * 5 + (isDashing ? 4 : 0);
-    const gy = -29 + bob + armFrontLift;
-    ctx.strokeStyle = INK;
-    ctx.lineWidth = 9;
-    ctx.beginPath();
-    ctx.moveTo(10, -40 + bob);
-    ctx.lineTo(gx - 2, gy - 4);
-    ctx.stroke();
+    drawMugmanCharacter({
+      ctx,
+      x: this.px,
+      y: this.py,
+      facing: this.facing,
+      squashX: this.squashX,
+      squashY: this.squashY,
+      ducking: this.ducking,
+      onGround: this.onGround,
+      pvx: this.pvx,
+      pvy: this.pvy,
+      isDashing,
+      isSmokeDash,
+      hurtRecoil: this.hurtRecoil,
+      shootRecoil: this.shootRecoil,
+      muzzleFlash: this.muzzleFlash,
+      parryFlash: this.parryFlash,
+      exCharge: this.exCharge,
+      runCycle: this.runCycle,
+      elapsed: this.elapsed,
+      blinking,
+      weaponColor: gunCol,
+      isMugman: false,
+      isChalice: this.isChalice,
+      scale: 1.24,
+    });
 
-    // Big puffy white cartoon glove
-    ctx.lineWidth = 3.5;
-    ctx.fillStyle = '#ffffff';
-    ctx.strokeStyle = INK;
-    ctx.beginPath();
-    ctx.arc(gx, gy, 10.5, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
-    // Glove wrist cuff
-    ctx.beginPath();
-    ctx.roundRect(gx - 8, gy - 11, 14, 5.5, 3);
-    ctx.fill();
-    ctx.stroke();
-    // Subtle weapon tint glow on fingertip
-    ctx.fillStyle = gunCol;
-    ctx.beginPath();
-    ctx.arc(gx + 9, gy - 2, 4.2, 0, Math.PI * 2);
-    ctx.fill();
-
-    // Charge aura
     if (this.activeWeapon === 'charge' && this.chargeTime > 0.1) {
       const r = 10 + Math.min(20, this.chargeTime * 22);
-      ctx.fillStyle = this.chargeTime >= 0.55 ? '#facc15' : 'rgba(245, 158, 11, 0.55)';
+      ctx.save();
+      ctx.fillStyle = this.chargeTime >= 0.55 ? '#ffffff' : 'rgba(242, 239, 231, 0.55)';
+      ctx.strokeStyle = INK;
+      ctx.lineWidth = 2.6;
       ctx.beginPath();
-      ctx.arc(gx + 14, gy - 2, r, 0, Math.PI * 2);
-      ctx.fill();
-    }
-
-    // Muzzle flash
-    if (this.muzzleFlash > 0) {
-      ctx.fillStyle = '#ffffff';
-      ctx.strokeStyle = gunCol;
-      ctx.lineWidth = 3;
-      ctx.beginPath();
-      ctx.arc(gx + 16, gy - 2, 13, 0, Math.PI * 2);
+      ctx.arc(this.px + this.facing * 42, this.py - 42, r, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
+      ctx.restore();
     }
-
-    ctx.restore();
   }
 
   private drawBoss(ctx: CanvasRenderingContext2D): void {

@@ -43,20 +43,20 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* 2026 Neo-Arcade comic-ink border and crisp offset shadow */
+/* 1930s Disney Steamboat Willie archival ink border & subtle offset shadow */
 .ink-panel {
-  border: 3px solid #0e1117;
-  box-shadow: 0 6px 0 #0e1117;
+  border: 3px solid #141412;
+  box-shadow: 0 5px 0 #141412;
 }
 
 .ink-panel-sm {
-  border: 2.5px solid #0e1117;
-  box-shadow: 0 4px 0 #0e1117;
+  border: 2.5px solid #141412;
+  box-shadow: 0 3.5px 0 #141412;
 }
 
 .ink-btn {
-  border: 3px solid #0e1117;
-  box-shadow: 0 5px 0 #0e1117;
+  border: 3px solid #141412;
+  box-shadow: 0 4.5px 0 #141412;
   transition: transform 110ms cubic-bezier(0.16, 1, 0.3, 1),
     box-shadow 110ms cubic-bezier(0.16, 1, 0.3, 1),
     filter 110ms ease;
@@ -64,19 +64,29 @@
 
 .ink-btn:hover:not(:disabled) {
   transform: translateY(-2px);
-  box-shadow: 0 7px 0 #0e1117;
+  box-shadow: 0 6.5px 0 #141412;
   filter: brightness(1.04);
 }
 
 .ink-btn:active:not(:disabled) {
   transform: translateY(3px);
-  box-shadow: 0 2px 0 #0e1117;
+  box-shadow: 0 2px 0 #141412;
 }
 
 .ink-btn:disabled {
   opacity: 0.52;
   cursor: not-allowed;
-  box-shadow: 0 3px 0 #0e1117;
+  box-shadow: 0 3px 0 #141412;
+}
+
+/* Authentic 1928–1930 silver-gelatin B&W film grading for game canvases */
+.disney-1930-canvas {
+  filter: grayscale(0.92) sepia(0.12) contrast(1.14) brightness(0.98);
+}
+
+/* Slight archival monochrome grading for title/character artwork */
+.disney-1930-film {
+  filter: grayscale(0.94) sepia(0.13) contrast(1.12) brightness(0.97);
 }
 
 .safe-pt {

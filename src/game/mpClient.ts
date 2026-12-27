@@ -272,13 +272,13 @@ class MultiplayerClient {
   public sendBattleInput(input: NetPlayerInput): void {
     if (this.role !== 'guest') return;
     const hasEdge = input.jumpPressed || input.dashPressed || input.exPressed || input.swapPressed;
-    if (!hasEdge && this.ws && this.ws.bufferedAmount > 24 * 1024) return;
+    if (!hasEdge && this.ws && this.ws.bufferedAmount > 32 * 1024) return;
     this.send({ type: 'battle:input', input });
   }
 
   public sendBattleState(state: NetBattleSnapshot): void {
     if (this.role !== 'host') return;
-    if (this.ws && this.ws.bufferedAmount > 48 * 1024) return;
+    if (this.ws && this.ws.bufferedAmount > 80 * 1024) return;
     this.send({ type: 'battle:state', state });
   }
 

@@ -578,7 +578,7 @@ async function startServer() {
   });
 
   const server = http.createServer(app);
-  const wss = new WebSocketServer({ noServer: true });
+  const wss = new WebSocketServer({ noServer: true, perMessageDeflate: false });
 
   const forwardAiCommandToSession = (rawPayload: AiCommandPayload) => {
     const commands = sanitizeAiCommands(rawPayload);
@@ -676,7 +676,8 @@ async function startServer() {
     });
   });
 
-  wss.on('connection', (ws) => {
+  wss.on('connection', (ws, req) => {
+    (req.socket as { setNoDelay?: (v: boolean) => void })?.setNoDelay?.(true);
     const meta: SocketMeta = { roomCode: null, role: null, isAlive: true };
     socketMeta.set(ws, meta);
 
@@ -1012,7 +1013,7 @@ async function startServer() {
           if (meta.role !== 'host') return;
           room.lastBattleState = msg.state;
           const gws = room.guest?.ws;
-          if (gws && gws.readyState === WebSocket.OPEN && gws.bufferedAmount < 64 * 1024) {
+          if (gws && gws.readyState === WebSocket.OPEN && gws.bufferedAmount < 96 * 1024) {
             send(gws, { type: 'battle:state', state: msg.state });
           }
           break;
@@ -1162,7 +1163,34 @@ async function startServer() {
     });
   } else {
     let viteMiddleware: express.RequestHandler | null = null;
-    app.use((req, res, next) => {
+    let viteServer: {
+      transformRequest: (url: string) => Promise<{ code: string } | null>;
+    } | null = null;
+    let patchedClientCode: string | null = null;
+
+    app.use(async (req, res, next) => {
+      if (viteServer && req.path === '/@vite/client') {
+        try {
+          if (patchedClientCode === null) {
+            const resClient = await viteServer.transformRequest('/@vite/client');
+            if (resClient?.code) {
+              // In Vite 8 middlewareMode with hmr: false, /@vite/client still injects
+              // a WebSocket connection to port 24678 that throws an unhandled rejection.
+              patchedClientCode = resClient.code
+                .replaceAll('await wsTransport.connect(handlers);', 'return;')
+                .replaceAll('wsTransport.send(data);', 'return;');
+            }
+          }
+          if (patchedClientCode) {
+            res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+            res.setHeader('Cache-Control', 'no-store');
+            res.status(200).send(patchedClientCode);
+            return;
+          }
+        } catch {
+          // Fall through to default viteMiddleware on unexpected error
+        }
+      }
       if (viteMiddleware) {
         viteMiddleware(req, res, next);
         return;
@@ -1184,11 +1212,13 @@ async function startServer() {
       server: {
         middlewareMode: true,
         hmr: false,
+        ws: false,
         watch: null,
         allowedHosts: true,
       },
       appType: 'spa',
     });
+    viteServer = vite;
     viteMiddleware = vite.middlewares;
   }
 }

@@ -205,7 +205,7 @@ export const BattleView: React.FC<BattleViewProps> = ({
       const active =
         qx !== 0 || qy !== 0 || payload.jumpHeld || payload.shootHeld || payload.duckHeld;
       const now = performance.now();
-      if (hasEdge || changed || (active && now - guestSendTsRef.current >= 180)) {
+      if (hasEdge || changed || (active && now - guestSendTsRef.current >= 33)) {
         guestSendTsRef.current = now;
         lastGuestInputRef.current = {
           mx: qx,
@@ -608,8 +608,8 @@ export const BattleView: React.FC<BattleViewProps> = ({
   const p2Inactive = Boolean(hud.p2Ghost || hud.p2Dead);
 
   return (
-    <div className="relative h-[100dvh] w-full overflow-hidden bg-[#0e1525]">
-      <canvas ref={canvasRef} className="h-full w-full" />
+    <div className="relative h-[100dvh] w-full overflow-hidden bg-[#0c0c0a]">
+      <canvas ref={canvasRef} className="disney-1930-canvas h-full w-full" />
 
       {/* Top Combat HUD */}
       <div className="pointer-events-none fixed inset-x-0 top-0 z-20 flex items-start justify-between gap-2 safe-px safe-pt">

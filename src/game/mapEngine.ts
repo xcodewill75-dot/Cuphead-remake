@@ -9,6 +9,7 @@ import {
   isIsland3Unlocked,
 } from './catalog';
 import { BossId, GraphicsQuality, MausoleumId, SaveData } from './types';
+import { applyVintageFilmOverlay } from './vintageFilm';
 
 export interface MapNode {
   id:
@@ -1063,6 +1064,13 @@ export class OverworldEngine {
     this.drawMapPlayer(ctx);
 
     ctx.restore();
+
+    applyVintageFilmOverlay(ctx, cw, ch, this.anim, {
+      vignette: 0.44,
+      filmGate: true,
+      artifacts: this.graphics !== 'low',
+      hatchOpacity: 0.055,
+    });
   }
 
   private drawCornNpcNode(

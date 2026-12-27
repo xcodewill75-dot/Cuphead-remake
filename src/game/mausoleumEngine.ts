@@ -1,5 +1,6 @@
 import { arcadeAudio } from './audio';
 import { drawMugmanCharacter } from './coopRender';
+import { applyVintageFilmOverlay } from './vintageFilm';
 import {
   BattleHudSnapshot,
   BattleResult,
@@ -683,5 +684,11 @@ export class MausoleumEngine {
     }
 
     ctx.restore();
+
+    applyVintageFilmOverlay(ctx, cw, ch, this.elapsed, {
+      vignette: 0.56,
+      filmGate: true,
+      artifacts: this.opts.graphics !== 'low',
+    });
   }
 }

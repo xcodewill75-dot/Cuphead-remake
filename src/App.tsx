@@ -313,6 +313,11 @@ export default function App() {
           setBattleStage({ stageId: msg.stageId, difficulty: msg.difficulty });
           setBattleNonce((n) => n + 1);
           setMpOpen(false);
+          setSettingsOpen(false);
+          setAchievementsOpen(false);
+          setStoryOpen(false);
+          setDevilIntroOpen(false);
+          setDevilVictoryOpen(false);
           setScreen('battle');
           break;
         case 'battle:retry':
@@ -742,6 +747,9 @@ export default function App() {
     setBattleStage({ stageId: 'tutorial', difficulty: 'simple' });
     setBattleNonce((n) => n + 1);
     setScreen('battle');
+    if (mpClient.role === 'host') {
+      mpClient.sendBattleStart('tutorial', 'simple');
+    }
   };
 
   const startRunGun = (
@@ -751,6 +759,9 @@ export default function App() {
     setBattleStage({ stageId, difficulty: 'regular' });
     setBattleNonce((n) => n + 1);
     setScreen('battle');
+    if (mpClient.role === 'host') {
+      mpClient.sendBattleStart(stageId, 'regular');
+    }
   };
 
   const startMausoleum = (id: MausoleumId) => {
@@ -758,6 +769,9 @@ export default function App() {
     setBattleStage({ stageId: id, difficulty: 'regular' });
     setBattleNonce((n) => n + 1);
     setScreen('battle');
+    if (mpClient.role === 'host') {
+      mpClient.sendBattleStart(id, 'regular');
+    }
   };
 
   const handleClaimCornCoins = useCallback(() => {

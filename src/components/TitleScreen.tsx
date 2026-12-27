@@ -159,43 +159,45 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
 
   return (
     <div
-      className="relative flex h-[100dvh] w-full items-center justify-center overflow-hidden bg-[#4c0505]"
+      className="relative flex h-[100dvh] w-full items-center justify-center overflow-hidden bg-[#0c0c0a]"
       onPointerDown={() => {
         onUnlockAudio();
         if (stage === 'intro') setStage('menu');
       }}
     >
-      {/* Rotating Crimson Vintage Sunburst Rays matching reference image */}
-      <div
-        aria-hidden="true"
-        className="animate-sunburst pointer-events-none absolute left-1/2 top-[62%] h-[240vmax] w-[240vmax] opacity-95"
-        style={{
-          background:
-            'repeating-conic-gradient(from 0deg, #991b1b 0deg 9deg, #450a0a 9deg 18deg, #7f1d1d 18deg 27deg, #3b0404 27deg 36deg)',
-        }}
-      />
+      {/* Rounded 1928–1930 Steamboat Willie silver-gelatin film gate frame */}
+      <div className="disney-1930-film relative flex h-full w-full items-center justify-center overflow-hidden rounded-[2.2rem] sm:rounded-[3.2rem] border-[6px] sm:border-[10px] border-[#0c0c0a] bg-[#2a2926]">
+        {/* Rotating Monochrome Silver-Gelatin Sunburst Rays */}
+        <div
+          aria-hidden="true"
+          className="animate-sunburst pointer-events-none absolute left-1/2 top-[62%] h-[240vmax] w-[240vmax] opacity-90"
+          style={{
+            background:
+              'repeating-conic-gradient(from 0deg, #b8b5ac 0deg 9deg, #4b4944 9deg 18deg, #8e8b82 18deg 27deg, #32312d 27deg 36deg)',
+          }}
+        />
 
-      {/* Warm pink-crimson spotlight center glow behind Cuphead & Ms. Chalice */}
-      <div
-        aria-hidden="true"
-        className="pointer-events-none absolute inset-0"
-        style={{
-          background:
-            'radial-gradient(circle at 50% 72%, rgba(254, 215, 215, 0.72) 0%, rgba(220, 38, 38, 0.25) 28%, rgba(45, 3, 3, 0.72) 78%, rgba(15, 2, 2, 0.94) 100%)',
-        }}
-      />
+        {/* Soft ivory projector center glow */}
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0"
+          style={{
+            background:
+              'radial-gradient(circle at 50% 68%, rgba(242, 239, 231, 0.88) 0%, rgba(190, 187, 178, 0.32) 32%, rgba(26, 26, 23, 0.72) 78%, rgba(12, 12, 10, 0.96) 100%)',
+          }}
+        />
 
-      {/* Subtle animated vintage film grain / vignette */}
-      <div
-        aria-hidden="true"
-        className="animate-vintage-grain pointer-events-none absolute inset-0 mix-blend-overlay"
-        style={{
-          backgroundImage:
-            'radial-gradient(rgba(255,255,255,0.4) 1px, transparent 1px), radial-gradient(rgba(0,0,0,0.5) 1px, transparent 1px)',
-          backgroundSize: '18px 18px',
-          backgroundPosition: '0 0, 9px 9px',
-        }}
-      />
+        {/* Subtle animated celluloid grain & projector hair scratches */}
+        <div
+          aria-hidden="true"
+          className="animate-vintage-grain pointer-events-none absolute inset-0 mix-blend-overlay"
+          style={{
+            backgroundImage:
+              'radial-gradient(rgba(255,255,255,0.45) 1px, transparent 1px), radial-gradient(rgba(0,0,0,0.55) 1px, transparent 1px), linear-gradient(90deg, transparent 22%, rgba(20,20,18,0.26) 22.15%, transparent 22.3%, transparent 74%, rgba(245,243,235,0.22) 74.12%, transparent 74.25%)',
+            backgroundSize: '18px 18px, 18px 18px, 100% 100%',
+            backgroundPosition: '0 0, 9px 9px, 0 0',
+          }}
+        />
 
       {/* Full vector Cuphead Remake title illustration */}
       <svg
@@ -226,44 +228,44 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
           </filter>
         </defs>
 
-        {/* HUGE arched vintage golden CUPHEAD title behind characters */}
-        <g filter="url(#inkDrop)">
-          <text
-            x="640"
-            y="245"
-            textAnchor="middle"
-            fontFamily="'Unbounded', Georgia, serif"
-            fontWeight="900"
-            fontSize="162"
-            letterSpacing="4"
-            fill="url(#goldTitle)"
-            stroke="#1c0707"
-            strokeWidth="12"
-            paintOrder="stroke fill"
-            transform="scale(1, 1.18) translate(0, -28)"
-          >
-            CUPHEAD
-          </text>
-        </g>
+          {/* HUGE arched 1930s monochrome CUPHEAD title */}
+          <g filter="url(#inkDrop)">
+            <text
+              x="640"
+              y="245"
+              textAnchor="middle"
+              fontFamily="'Unbounded', Georgia, serif"
+              fontWeight="900"
+              fontSize="162"
+              letterSpacing="4"
+              fill="#f2efe7"
+              stroke="#131311"
+              strokeWidth="12"
+              paintOrder="stroke fill"
+              transform="scale(1, 1.18) translate(0, -28)"
+            >
+              CUPHEAD
+            </text>
+          </g>
 
-        {/* Classic angled REMAKE subtitle between the two heroes */}
-        <g transform="translate(612, 312) rotate(-8)">
-          <text
-            x="0"
-            y="0"
-            textAnchor="middle"
-            fontFamily="'Unbounded', sans-serif"
-            fontWeight="900"
-            fontSize="44"
-            letterSpacing="2"
-            fill="#facc15"
-            stroke="#1c0707"
-            strokeWidth="11"
-            paintOrder="stroke fill"
-          >
-            REMAKE
-          </text>
-        </g>
+          {/* Classic angled REMAKE subtitle */}
+          <g transform="translate(612, 312) rotate(-8)">
+            <text
+              x="0"
+              y="0"
+              textAnchor="middle"
+              fontFamily="'Unbounded', sans-serif"
+              fontWeight="900"
+              fontSize="44"
+              letterSpacing="2"
+              fill="#e6e2d8"
+              stroke="#131311"
+              strokeWidth="11"
+              paintOrder="stroke fill"
+            >
+              REMAKE · 1930
+            </text>
+          </g>
 
         {/* Carnival striped cylinder drums at the bottom */}
         <g stroke="#1c0707" strokeWidth="7" strokeLinejoin="round">
@@ -320,14 +322,16 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
               <path d="M36 -30 Q62 -44 96 -36" fill="none" stroke="#ca8a04" strokeWidth="6" strokeLinecap="round" />
             </g>
 
-            {/* Red shorts */}
+            {/* White Steamboat Willie button shorts */}
             <path
               d="M-56 -180 L58 -180 Q70 -122 50 -106 L12 -106 L0 -128 L-12 -106 L-52 -106 Q-70 -124 -56 -180 Z"
-              fill="#dc2626"
-              stroke="#1c0707"
+              fill="#f2efe7"
+              stroke="#131311"
               strokeWidth="8"
               strokeLinejoin="round"
             />
+            <ellipse cx="-22" cy="-148" rx="11" ry="15" fill="#131311" />
+            <ellipse cx="22" cy="-148" rx="11" ry="15" fill="#131311" />
 
             {/* Rubber-hose arms hands-on-hips */}
             <path
@@ -414,17 +418,14 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
             {/* Top rim opening */}
             <ellipse cx="2" cy="-376" rx="94" ry="20" fill="#e2e8f0" stroke="#1c0707" strokeWidth="8" />
 
-            {/* Huge adjoining pie-cut eyes */}
-            <g stroke="#1c0707" strokeWidth="7">
-              <ellipse cx="-22" cy="-320" rx="36" ry="44" fill="#ffffff" />
-              <ellipse cx="42" cy="-320" rx="30" ry="42" fill="#ffffff" />
-            </g>
-            {/* Pie-cut pupils */}
-            <path d="M-2 -320 A16 26 0 1 1 -16 -344 L-10 -320 Z" fill="#0f172a" />
-            <path d="M56 -320 A14 25 0 1 1 42 -343 L46 -320 Z" fill="#0f172a" />
+            {/* Huge 1928 Steamboat Willie solid black oval pie-cut eyes */}
+            <ellipse cx="-22" cy="-320" rx="22" ry="40" fill="#131311" />
+            <ellipse cx="42" cy="-320" rx="19" ry="38" fill="#131311" />
+            <polygon points="-14,-322 4,-336 4,-308" fill="#f2efe7" />
+            <polygon points="48,-322 63,-335 63,-309" fill="#f2efe7" />
 
-            {/* Red button nose */}
-            <ellipse cx="14" cy="-296" rx="18" ry="12" fill="#dc2626" stroke="#1c0707" strokeWidth="6" />
+            {/* Dark button nose */}
+            <ellipse cx="14" cy="-296" rx="18" ry="12" fill="#131311" stroke="#131311" strokeWidth="6" />
 
             {/* Confident smirk */}
             <path
@@ -538,19 +539,17 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
             {/* Warm golden rim band */}
             <rect x="-98" y="-392" width="196" height="28" rx="12" fill="#f59e0b" stroke="#1c0707" strokeWidth="8" />
 
-            {/* Big cute eyes + eyelashes */}
-            <g stroke="#1c0707" strokeWidth="6.5">
-              <ellipse cx="-32" cy="-316" rx="28" ry="38" fill="#ffffff" />
-              <ellipse cx="32" cy="-316" rx="28" ry="38" fill="#ffffff" />
-            </g>
-            <path d="M-16 -316 A13 22 0 1 1 -28 -336 L-24 -316 Z" fill="#0f172a" />
-            <path d="M46 -316 A13 22 0 1 1 34 -336 L38 -316 Z" fill="#0f172a" />
+            {/* 1928 solid black oval pie-cut eyes + lashes */}
+            <ellipse cx="-32" cy="-316" rx="18" ry="34" fill="#131311" />
+            <ellipse cx="32" cy="-316" rx="18" ry="34" fill="#131311" />
+            <polygon points="-26,-318 -11,-330 -11,-306" fill="#f2efe7" />
+            <polygon points="38,-318 52,-330 52,-306" fill="#f2efe7" />
             {/* Lashes */}
-            <g stroke="#1c0707" strokeWidth="5.5" strokeLinecap="round">
-              <line x1="-58" y1="-336" x2="-74" y2="-350" />
-              <line x1="-60" y1="-320" x2="-78" y2="-326" />
-              <line x1="58" y1="-336" x2="74" y2="-350" />
-              <line x1="60" y1="-320" x2="78" y2="-326" />
+            <g stroke="#131311" strokeWidth="5.5" strokeLinecap="round">
+              <line x1="-50" y1="-336" x2="-68" y2="-350" />
+              <line x1="-52" y1="-320" x2="-72" y2="-326" />
+              <line x1="50" y1="-336" x2="68" y2="-350" />
+              <line x1="52" y1="-320" x2="72" y2="-326" />
             </g>
 
             {/* Golden button nose & tiny cheek mole */}
@@ -566,15 +565,16 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
           </g>
         </g>
       </svg>
+      </div>
 
       {/* Bottom Press Any Button prompt on intro */}
       {stage === 'intro' && (
         <div className="pointer-events-none fixed inset-x-0 bottom-8 z-20 flex justify-center px-4">
           <div
-            className="animate-press-blink font-display text-center text-base sm:text-2xl font-black tracking-wide text-[#fef08a]"
+            className="animate-press-blink font-display text-center text-base sm:text-2xl font-black tracking-wide text-[#f2efe7]"
             style={{
-              textShadow: '0 4px 0 #1c0707, 0 0 18px rgba(0,0,0,0.75)',
-              WebkitTextStroke: '1px #1c0707',
+              textShadow: '0 4px 0 #131311, 0 0 18px rgba(0,0,0,0.8)',
+              WebkitTextStroke: '1px #131311',
             }}
           >
             Нажми любую кнопку

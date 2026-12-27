@@ -36,14 +36,14 @@ const TRACK_URLS: Record<Exclude<MusicTrack, 'none'>, string> = {
   title: audioPath('assets/aistudio/01_-dont-deal-with-the-devil_786a2539.mp3'),
   overworld: audioPath('assets/aistudio/06_-inkwell-isle-one_a68f30f5.mp3'),
   shop: audioPath('assets/aistudio/cuphead_35._Kristofer_Maddigan_-_Porkrinds_Shop_de38d188.mp3'),
-  tutorial: audioPath('assets/aistudio/06_-inkwell-isle-one_a68f30f5.mp3'),
-  run_gun: audioPath('assets/aistudio/06_-inkwell-isle-one_a68f30f5.mp3'),
-  run_gun_2: audioPath('assets/aistudio/06_-inkwell-isle-one_a68f30f5.mp3'),
-  run_gun_3: audioPath('assets/aistudio/06_-inkwell-isle-one_a68f30f5.mp3'),
-  run_gun_4: audioPath('assets/aistudio/06_-inkwell-isle-one_a68f30f5.mp3'),
-  mausoleum_1: audioPath('assets/aistudio/01_-dont-deal-with-the-devil_786a2539.mp3'),
-  mausoleum_2: audioPath('assets/aistudio/01_-dont-deal-with-the-devil_786a2539.mp3'),
-  mausoleum_3: audioPath('assets/aistudio/01_-dont-deal-with-the-devil_786a2539.mp3'),
+  tutorial: audioPath('assets/aistudio/cuphead_04._Kristofer_Maddigan_-_Tutorial_461f0095.mp3'),
+  run_gun: audioPath('assets/aistudio/11_-treetop-trouble_d8d7ff1d.mp3'),
+  run_gun_2: audioPath('assets/aistudio/11_-treetop-trouble_d8d7ff1d.mp3'),
+  run_gun_3: audioPath('assets/aistudio/11_-treetop-trouble_d8d7ff1d.mp3'),
+  run_gun_4: audioPath('assets/aistudio/11_-treetop-trouble_d8d7ff1d.mp3'),
+  mausoleum_1: audioPath('assets/aistudio/24_-the-mausoleum_5ff32776.mp3'),
+  mausoleum_2: audioPath('assets/aistudio/24_-the-mausoleum_5ff32776.mp3'),
+  mausoleum_3: audioPath('assets/aistudio/24_-the-mausoleum_5ff32776.mp3'),
   volt_diva: audioPath('assets/aistudio/07_-botanic-panic_6e53565f.mp3'),
   chrono_titan: audioPath('assets/aistudio/07_-botanic-panic_6e53565f.mp3'),
   nitro_kraken: audioPath('assets/aistudio/07_-botanic-panic_6e53565f.mp3'),
@@ -64,6 +64,8 @@ const TRACK_URLS: Record<Exclude<MusicTrack, 'none'>, string> = {
 
 const KNOCKOUT_URL = audioPath('assets/aistudio/cuphead-a-knockout-sound_47eb20ae.mp3');
 const PEASHOOTER_URL = audioPath('assets/aistudio/peashooter-cuphead-made-with-Voicemod_4a335b8b.mp3');
+const JUMP_URL = audioPath('assets/aistudio/cuphead-jump_737ffb7a.mp3');
+const PARRY_URL = audioPath('assets/aistudio/cuphead-parry-sound-effect_54aadd18.mp3');
 
 class ArcadeAudio {
   private ctx: AudioContext | null = null;
@@ -94,6 +96,9 @@ class ArcadeAudio {
   private musicPaused = false;
   private musicDucked = false;
   private lastBossSfx = new Map<string, number>();
+  private oneShotBuffers = new Map<string, AudioBuffer>();
+  private oneShotLoading = new Set<string>();
+  private oneShotPools = new Map<string, HTMLAudioElement[]>();
 
   private getMusicEl(url: string): HTMLAudioElement {
     let el = this.musicCache.get(url);
@@ -167,9 +172,11 @@ class ArcadeAudio {
         void this.ctx.resume();
       }
       this.updateGains();
-      // Preload knockout & weapon shot sound so they fire with minimal delay
+      // Preload knockout, weapon shot, jump & parry sounds so they fire with minimal delay
       this.getKnockoutEl().load();
       this.preloadShootAudio();
+      this.preloadOneShot(JUMP_URL);
+      this.preloadOneShot(PARRY_URL);
       this.syncMusicState();
     } catch {
       // Ignore audio errors on restricted devices
@@ -467,8 +474,98 @@ class ArcadeAudio {
     this.playTone(620 * weaponPitch, 290 * weaponPitch, 0.055, 'square', 0.22);
   }
 
+  private preloadOneShot(url: string): void {
+    let pool = this.oneShotPools.get(url);
+    if (!pool) {
+      pool = Array.from({ length: 3 }, () => {
+        const el = new Audio(url);
+        el.loop = false;
+        el.preload = 'auto';
+        el.setAttribute('playsinline', 'true');
+        el.load();
+        return el;
+      });
+      this.oneShotPools.set(url, pool);
+    }
+    if (!this.ctx || this.oneShotBuffers.has(url) || this.oneShotLoading.has(url)) return;
+    this.oneShotLoading.add(url);
+    void fetch(url)
+      .then((r) => r.arrayBuffer())
+      .then((buf) => this.ctx!.decodeAudioData(buf))
+      .then((decoded) => {
+        this.oneShotBuffers.set(url, decoded);
+        this.oneShotLoading.delete(url);
+      })
+      .catch(() => {
+        this.oneShotLoading.delete(url);
+      });
+  }
+
+  private playOneShot(
+    url: string,
+    bufferGain: number,
+    htmlGain: number,
+    fallback: () => void
+  ): void {
+    if (!this.settings.sfxEnabled) return;
+    if (this.unlocked && this.ctx && this.ctx.state === 'running') {
+      const buffer = this.oneShotBuffers.get(url);
+      if (buffer && this.sfxGain) {
+        try {
+          const src = this.ctx.createBufferSource();
+          src.buffer = buffer;
+          const gain = this.ctx.createGain();
+          gain.gain.value = bufferGain;
+          src.connect(gain);
+          gain.connect(this.sfxGain);
+          src.onended = () => {
+            try {
+              src.disconnect();
+              gain.disconnect();
+            } catch {
+              // Ignore cleanup error
+            }
+          };
+          src.start(0);
+          return;
+        } catch {
+          // Fall through to HTMLAudio fallback
+        }
+      } else {
+        this.preloadOneShot(url);
+      }
+    }
+
+    try {
+      let pool = this.oneShotPools.get(url);
+      if (!pool) {
+        this.preloadOneShot(url);
+        pool = this.oneShotPools.get(url);
+      }
+      if (pool && pool.length > 0) {
+        const el = pool.find((item) => item.paused || item.ended) ?? pool[0];
+        el.volume = Math.max(0, Math.min(1, this.settings.sfxVolume * htmlGain));
+        try {
+          el.currentTime = 0;
+        } catch {
+          // Ignore if metadata not loaded yet
+        }
+        const p = el.play();
+        if (p && typeof p.catch === 'function') {
+          p.catch(() => fallback());
+        }
+        return;
+      }
+    } catch {
+      // Fall through to synth fallback
+    }
+    fallback();
+  }
+
   public jump(): void {
-    this.playTone(260, 560, 0.11, 'triangle', 0.4);
+    this.playOneShot(JUMP_URL, 2.2, 0.78, () => {
+      this.playTone(260, 560, 0.11, 'triangle', 0.4);
+    });
   }
 
   public dash(): void {
@@ -476,8 +573,10 @@ class ArcadeAudio {
   }
 
   public parry(): void {
-    this.playTone(680, 1320, 0.16, 'triangle', 0.65);
-    window.setTimeout(() => this.playTone(1046, 1568, 0.18, 'sine', 0.5), 45);
+    this.playOneShot(PARRY_URL, 2.4, 0.85, () => {
+      this.playTone(680, 1320, 0.16, 'triangle', 0.65);
+      window.setTimeout(() => this.playTone(1046, 1568, 0.18, 'sine', 0.5), 45);
+    });
   }
 
   public exSpecial(): void {
