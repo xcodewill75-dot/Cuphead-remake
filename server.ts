@@ -428,10 +428,13 @@ async function startServer() {
     zipBuildPromise = (async () => {
       const excludeDirs = new Set(['node_modules', 'dist', '.git', '.aistudio']);
       const excludeFiles = new Set(['.env', '.env.local']);
-      const entries: Array<{ nameBuf: Buffer; crc: number; rawSize: number; compressed: Buffer; offset: number }> = [];
-      const chunks: Buffer[] = [];
-      let offset = 0;
+      const storeExts = new Set(['.mp3', '.mp4', '.jpg', '.jpeg', '.png', '.webp', '.woff2']);
+      const deflateAsync = (buf: Buffer) =>
+        new Promise<Buffer>((resolve, reject) => {
+          zlib.deflateRaw(buf, { level: 5 }, (err, out) => (err ? reject(err) : resolve(out)));
+        });
 
+      const filePaths: string[] = [];
       const walk = (dir: string) => {
         for (const item of fs.readdirSync(dir, { withFileTypes: true })) {
           const full = path.join(dir, item.name);
@@ -447,32 +450,49 @@ async function startServer() {
           ) {
             continue;
           }
-          const rel = path.relative(__dirname, full).replace(/\\/g, '/');
-          const raw = fs.readFileSync(full);
-          const compressed = zlib.deflateRawSync(raw, { level: 6 });
-          const crc = zlib.crc32(raw) >>> 0;
-          const nameBuf = Buffer.from(rel, 'utf8');
-
-          const lfh = Buffer.allocUnsafe(30);
-          lfh.writeUInt32LE(0x04034b50, 0);
-          lfh.writeUInt16LE(20, 4);
-          lfh.writeUInt16LE(0x0800, 6);
-          lfh.writeUInt16LE(8, 8);
-          lfh.writeUInt16LE(0, 10);
-          lfh.writeUInt16LE(0, 12);
-          lfh.writeUInt32LE(crc, 14);
-          lfh.writeUInt32LE(compressed.length, 18);
-          lfh.writeUInt32LE(raw.length, 22);
-          lfh.writeUInt16LE(nameBuf.length, 26);
-          lfh.writeUInt16LE(0, 28);
-
-          entries.push({ nameBuf, crc, rawSize: raw.length, compressed, offset });
-          chunks.push(lfh, nameBuf, compressed);
-          offset += lfh.length + nameBuf.length + compressed.length;
+          filePaths.push(full);
         }
       };
-
       walk(__dirname);
+
+      const entries: Array<{
+        nameBuf: Buffer;
+        method: number;
+        crc: number;
+        rawSize: number;
+        payload: Buffer;
+        offset: number;
+      }> = [];
+      const chunks: Buffer[] = [];
+      let offset = 0;
+
+      for (const full of filePaths) {
+        const rel = path.relative(__dirname, full).replace(/\\/g, '/');
+        const ext = path.extname(full).toLowerCase();
+        const raw = await fs.promises.readFile(full);
+        const useStore = storeExts.has(ext);
+        const method = useStore ? 0 : 8;
+        const payload = useStore ? raw : await deflateAsync(raw);
+        const crc = zlib.crc32(raw) >>> 0;
+        const nameBuf = Buffer.from(rel, 'utf8');
+
+        const lfh = Buffer.allocUnsafe(30);
+        lfh.writeUInt32LE(0x04034b50, 0);
+        lfh.writeUInt16LE(20, 4);
+        lfh.writeUInt16LE(0x0800, 6);
+        lfh.writeUInt16LE(method, 8);
+        lfh.writeUInt16LE(0, 10);
+        lfh.writeUInt16LE(0, 12);
+        lfh.writeUInt32LE(crc, 14);
+        lfh.writeUInt32LE(payload.length, 18);
+        lfh.writeUInt32LE(raw.length, 22);
+        lfh.writeUInt16LE(nameBuf.length, 26);
+        lfh.writeUInt16LE(0, 28);
+
+        entries.push({ nameBuf, method, crc, rawSize: raw.length, payload, offset });
+        chunks.push(lfh, nameBuf, payload);
+        offset += lfh.length + nameBuf.length + payload.length;
+      }
 
       const cdChunks: Buffer[] = [];
       let cdSize = 0;
@@ -482,11 +502,11 @@ async function startServer() {
         cdfh.writeUInt16LE(20, 4);
         cdfh.writeUInt16LE(20, 6);
         cdfh.writeUInt16LE(0x0800, 8);
-        cdfh.writeUInt16LE(8, 10);
+        cdfh.writeUInt16LE(e.method, 10);
         cdfh.writeUInt16LE(0, 12);
         cdfh.writeUInt16LE(0, 14);
         cdfh.writeUInt32LE(e.crc, 16);
-        cdfh.writeUInt32LE(e.compressed.length, 20);
+        cdfh.writeUInt32LE(e.payload.length, 20);
         cdfh.writeUInt32LE(e.rawSize, 24);
         cdfh.writeUInt16LE(e.nameBuf.length, 28);
         cdfh.writeUInt16LE(0, 30);
@@ -510,8 +530,8 @@ async function startServer() {
       eocd.writeUInt16LE(0, 20);
 
       const tmpPath = `${zipArchivePath}.tmp`;
-      fs.writeFileSync(tmpPath, Buffer.concat([...chunks, ...cdChunks, eocd]));
-      fs.renameSync(tmpPath, zipArchivePath);
+      await fs.promises.writeFile(tmpPath, Buffer.concat([...chunks, ...cdChunks, eocd]));
+      await fs.promises.rename(tmpPath, zipArchivePath);
       return zipArchivePath;
     })().finally(() => {
       zipBuildPromise = null;
@@ -640,8 +660,15 @@ async function startServer() {
   connectUpstreamAi();
 
   server.on('upgrade', (req, socket, head) => {
-    const pathname = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`).pathname;
+    let pathname = '/';
+    try {
+      pathname = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`).pathname;
+    } catch {
+      socket.destroy();
+      return;
+    }
     if (pathname !== '/ws') {
+      socket.destroy();
       return;
     }
     wss.handleUpgrade(req, socket, head, (ws) => {
@@ -1088,34 +1115,82 @@ async function startServer() {
     console.error('[WebSocketServer Error]', err);
   });
 
-  const isProd = process.env.NODE_ENV === 'production' && fs.existsSync(path.resolve(__dirname, 'dist'));
+  const distDir = path.resolve(__dirname, 'dist');
+  const distIndex = path.join(distDir, 'index.html');
+  const isProd =
+    (process.env.NODE_ENV === 'production' || process.env.npm_lifecycle_event === 'start') &&
+    fs.existsSync(distIndex);
+
   if (isProd) {
-    const distDir = path.resolve(__dirname, 'dist');
-    app.use(express.static(distDir));
-    app.get('*', (_req, res) => {
-      res.sendFile(path.join(distDir, 'index.html'));
+    app.use(
+      express.static(distDir, {
+        index: false,
+        setHeaders: (res, filePath) => {
+          if (filePath.endsWith('index.html')) {
+            res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+            res.setHeader('Pragma', 'no-cache');
+            res.setHeader('Expires', '0');
+          } else if (
+            filePath.includes(`${path.sep}assets${path.sep}`) &&
+            !filePath.includes(`${path.sep}aistudio${path.sep}`)
+          ) {
+            res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+          }
+        },
+      }),
+    );
+
+    app.get(['/api/*', '/assets/*', '/src/*'], (_req, res) => {
+      res.setHeader('Cache-Control', 'no-store');
+      res.status(404).end();
+    });
+
+    app.get('*', (req, res) => {
+      if (/\.(?:js|mjs|css|map|json|png|jpe?g|webp|gif|svg|ico|mp3|wav|woff2?|webmanifest|zip)$/i.test(req.path)) {
+        res.setHeader('Cache-Control', 'no-store');
+        res.status(404).end();
+        return;
+      }
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+      res.setHeader('Pragma', 'no-cache');
+      res.setHeader('Expires', '0');
+      res.sendFile(distIndex);
+    });
+
+    server.listen(PORT, '0.0.0.0', () => {
+      console.log(`[Cuphead Multiplayer Server] Listening on http://0.0.0.0:${PORT}`);
     });
   } else {
+    let viteMiddleware: express.RequestHandler | null = null;
+    app.use((req, res, next) => {
+      if (viteMiddleware) {
+        viteMiddleware(req, res, next);
+        return;
+      }
+      if (req.path.startsWith('/api/')) {
+        next();
+        return;
+      }
+      res.setHeader('Cache-Control', 'no-store');
+      res.status(503).send('Server is starting…');
+    });
+
+    server.listen(PORT, '0.0.0.0', () => {
+      console.log(`[Cuphead Multiplayer Server] Listening on http://0.0.0.0:${PORT}`);
+    });
+
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: {
         middlewareMode: true,
         hmr: false,
         watch: null,
-        ws: {
-          server,
-          path: '/__vite_ws',
-        },
         allowedHosts: true,
       },
       appType: 'spa',
     });
-    app.use(vite.middlewares);
+    viteMiddleware = vite.middlewares;
   }
-
-  server.listen(PORT, '0.0.0.0', () => {
-    console.log(`[Cuphead Multiplayer Server] Listening on http://0.0.0.0:${PORT}`);
-  });
 }
 
 startServer().catch((err) => {

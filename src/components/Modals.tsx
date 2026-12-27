@@ -46,7 +46,59 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const s = save.settings;
   const [importText, setImportText] = useState('');
   const [feedback, setFeedback] = useState<string | null>(null);
+  const [zipBusy, setZipBusy] = useState(false);
+  const [zipStatus, setZipStatus] = useState<string | null>(null);
+  const [zipBlobUrl, setZipBlobUrl] = useState<string | null>(null);
   const [confirmReset, setConfirmReset] = useState(false);
+
+  useEffect(() => {
+    return () => {
+      if (zipBlobUrl) URL.revokeObjectURL(zipBlobUrl);
+    };
+  }, [zipBlobUrl]);
+
+  const handleDownloadZip = async () => {
+    if (zipBusy) return;
+    setZipBusy(true);
+    setZipStatus('Готовим архив игры…');
+    try {
+      const res = await fetch('/api/download-zip');
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      const blob = await res.blob();
+      const file = new File([blob], 'cuphead-game.zip', { type: 'application/zip' });
+
+      if (typeof navigator !== 'undefined' && navigator.canShare?.({ files: [file] })) {
+        try {
+          await navigator.share({ files: [file], title: 'CupHead Remake ZIP' });
+          setZipStatus('Архив передан! Выбери «Сохранить в Файлы».');
+          return;
+        } catch (err) {
+          if ((err as Error)?.name === 'AbortError') {
+            setZipStatus(null);
+            return;
+          }
+          // Fall through to Blob link download
+        }
+      }
+
+      const url = URL.createObjectURL(blob);
+      setZipBlobUrl((prev) => {
+        if (prev) URL.revokeObjectURL(prev);
+        return url;
+      });
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = 'cuphead-game.zip';
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      setZipStatus('Архив готов! Если загрузка не началась, нажми на ссылку ниже.');
+    } catch {
+      setZipStatus('Не удалось скачать через встроенный загрузчик. Попробуй кнопку ниже.');
+    } finally {
+      setZipBusy(false);
+    }
+  };
 
   const patch = (partial: Partial<GameSettings>) => {
     onChangeSettings({ ...s, ...partial });
@@ -293,19 +345,36 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           </div>
 
           {/* Download Project ZIP */}
-          <div className="flex items-center justify-between gap-3 border-t border-slate-200 pt-4">
-            <div>
-              <div className="font-bold text-[#0e1117]">Исходники игры (ZIP)</div>
-              <div className="text-xs text-slate-500">Скачать архив проекта прямо на устройство</div>
+          <div className="space-y-2 border-t border-slate-200 pt-4">
+            <div className="flex items-center justify-between gap-3">
+              <div>
+                <div className="font-bold text-[#0e1117]">Исходники игры (ZIP)</div>
+                <div className="text-xs text-slate-500">Скачать архив проекта на устройство</div>
+              </div>
+              <button
+                type="button"
+                disabled={zipBusy}
+                onClick={handleDownloadZip}
+                className="ink-btn flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-xl bg-indigo-500 px-3.5 text-xs font-extrabold text-white disabled:opacity-60"
+              >
+                <Download className="h-4 w-4" />
+                <span>{zipBusy ? 'Готовим…' : 'Скачать ZIP'}</span>
+              </button>
             </div>
-            <a
-              href="/api/download-zip"
-              download="cuphead-game.zip"
-              className="ink-btn flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-xl bg-indigo-500 px-3.5 text-xs font-extrabold text-white"
-            >
-              <Download className="h-4 w-4" />
-              <span>Скачать ZIP</span>
-            </a>
+            {zipStatus && (
+              <div className="text-xs font-bold text-indigo-700">{zipStatus}</div>
+            )}
+            {(zipBlobUrl || zipStatus) && (
+              <a
+                href={zipBlobUrl ?? '/api/download-zip'}
+                download="cuphead-game.zip"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-block text-xs font-extrabold text-sky-600 underline"
+              >
+                Открыть прямую ссылку на cuphead-game.zip
+              </a>
+            )}
           </div>
 
           {/* Reset Progress */}

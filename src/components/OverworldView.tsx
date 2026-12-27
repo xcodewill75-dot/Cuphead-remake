@@ -316,18 +316,18 @@ export const OverworldView: React.FC<OverworldViewProps> = ({
       />
 
       {/* Top HUD Bar */}
-      <header className="pointer-events-none fixed inset-x-0 top-0 z-20 flex items-center justify-between gap-2 safe-px safe-pt">
-        <div className="pointer-events-auto flex items-center gap-2">
+      <header className="pointer-events-none fixed inset-x-0 top-0 z-20 flex flex-wrap items-center justify-between gap-1.5 sm:gap-2 safe-px safe-pt">
+        <div className="pointer-events-auto flex items-center gap-1.5 sm:gap-2">
           <button
             type="button"
             onClick={onGoTitle}
             aria-label="На главную"
-            className="ink-btn flex h-11 w-11 items-center justify-center rounded-xl bg-white text-[#0e1117]"
+            className="ink-btn flex h-10 w-10 sm:h-11 sm:w-11 items-center justify-center rounded-xl bg-white text-[#0e1117]"
           >
             <Home className="h-5 w-5" />
           </button>
 
-          <div className="ink-panel-sm flex items-center gap-2.5 rounded-xl bg-white/95 px-3 py-2 text-xs sm:text-sm font-bold text-[#0e1117]">
+          <div className="ink-panel-sm flex items-center gap-2 rounded-xl bg-white/95 px-2.5 py-1.5 sm:px-3 sm:py-2 text-xs sm:text-sm font-bold text-[#0e1117]">
             <span className="flex items-center gap-1 text-amber-600">
               <Coins className="h-4 w-4" />
               <span className="font-mono-num">{save.coins}</span>
@@ -351,14 +351,14 @@ export const OverworldView: React.FC<OverworldViewProps> = ({
           </div>
         </div>
 
-        <div className="pointer-events-auto flex items-center gap-1.5 sm:gap-2">
+        <div className="pointer-events-auto flex items-center gap-1 sm:gap-2">
           {onToggleAiCompanion && !mpRoomCode && !coopActive && (
             <button
               type="button"
               onClick={onToggleAiCompanion}
               aria-label="Переключить AI-компаньона"
               title={aiCompanionEnabled ? 'AI-Компаньон включён' : 'Включить AI-Компаньона'}
-              className={`ink-btn flex h-11 items-center gap-1.5 rounded-xl px-2.5 sm:px-3 text-xs sm:text-sm font-extrabold whitespace-nowrap ${
+              className={`ink-btn flex h-10 sm:h-11 items-center gap-1.5 rounded-xl px-2 sm:px-3 text-xs sm:text-sm font-extrabold whitespace-nowrap ${
                 aiCompanionEnabled
                   ? 'bg-emerald-400 text-[#0e1117]'
                   : 'bg-white text-[#0e1117]'
@@ -375,7 +375,7 @@ export const OverworldView: React.FC<OverworldViewProps> = ({
               type="button"
               onClick={onOpenMultiplayer}
               aria-label="Онлайн-мультиплеер"
-              className={`ink-btn flex h-11 items-center gap-1.5 rounded-xl px-2.5 sm:px-3 text-xs sm:text-sm font-extrabold whitespace-nowrap ${
+              className={`ink-btn flex h-10 sm:h-11 items-center gap-1.5 rounded-xl px-2 sm:px-3 text-xs sm:text-sm font-extrabold whitespace-nowrap ${
                 mpRoomCode
                   ? mpPeerConnected
                     ? 'bg-emerald-400 text-[#0e1117]'
@@ -400,7 +400,7 @@ export const OverworldView: React.FC<OverworldViewProps> = ({
             type="button"
             onClick={() => setEquipOpen(true)}
             aria-label="Экипировка"
-            className={`ink-btn flex h-11 items-center gap-1.5 rounded-xl px-2.5 sm:px-3 text-xs sm:text-sm font-extrabold text-[#0e1117] whitespace-nowrap ${
+            className={`ink-btn flex h-10 sm:h-11 items-center gap-1.5 rounded-xl px-2 sm:px-3 text-xs sm:text-sm font-extrabold text-[#0e1117] whitespace-nowrap ${
               save.equippedCharm === 'astral_cookie' ? 'bg-amber-300' : 'bg-sky-300'
             }`}
           >
@@ -415,7 +415,7 @@ export const OverworldView: React.FC<OverworldViewProps> = ({
             type="button"
             onClick={onOpenShop}
             aria-label="Магазин"
-            className="ink-btn flex h-11 items-center gap-1.5 rounded-xl bg-orange-400 px-2.5 sm:px-3 text-xs sm:text-sm font-extrabold text-[#0e1117] whitespace-nowrap"
+            className="ink-btn flex h-10 sm:h-11 items-center gap-1.5 rounded-xl bg-orange-400 px-2 sm:px-3 text-xs sm:text-sm font-extrabold text-[#0e1117] whitespace-nowrap"
           >
             <ShoppingBag className="h-4 w-4 shrink-0" />
             <span className="hidden md:inline">Магазин</span>
@@ -424,7 +424,7 @@ export const OverworldView: React.FC<OverworldViewProps> = ({
             type="button"
             onClick={onOpenAchievements}
             aria-label="Достижения"
-            className="ink-btn flex h-11 w-11 items-center justify-center rounded-xl bg-amber-300 text-[#0e1117]"
+            className="ink-btn flex h-10 w-10 sm:h-11 sm:w-11 items-center justify-center rounded-xl bg-amber-300 text-[#0e1117]"
           >
             <Award className="h-5 w-5" />
           </button>
@@ -432,7 +432,7 @@ export const OverworldView: React.FC<OverworldViewProps> = ({
             type="button"
             onClick={onOpenSettings}
             aria-label="Настройки"
-            className="ink-btn flex h-11 w-11 items-center justify-center rounded-xl bg-white text-[#0e1117]"
+            className="ink-btn flex h-10 w-10 sm:h-11 sm:w-11 items-center justify-center rounded-xl bg-white text-[#0e1117]"
           >
             <Settings className="h-5 w-5" />
           </button>
