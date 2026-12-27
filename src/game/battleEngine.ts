@@ -15,6 +15,7 @@ import {
   InputState,
   PlayerInventory,
   StageId,
+  SuperArtId,
   WeaponId,
 } from './types';
 
@@ -87,7 +88,11 @@ interface EnemyBullet {
     | 'dragon_tail_slam'
     | 'mini_robot'
     | 'dragon_star'
-    | 'dragon_star_mini';
+    | 'dragon_star_mini'
+    | 'devil_snake'
+    | 'devil_spider_warn'
+    | 'devil_spider'
+    | 'devil_candy';
   life: number;
   maxLife: number;
   angle?: number;
@@ -112,6 +117,8 @@ interface EnemyBullet {
   jumpTimer?: number;
   onTongue?: boolean;
   hp?: number;
+  candyShootTimer?: number;
+  spiderHopTimer?: number;
 }
 
 interface Particle {
@@ -140,6 +147,7 @@ interface BattleOptions {
   primaryWeapon: WeaponId;
   secondaryWeapon: WeaponId | null;
   equippedCharm: CharmId | null;
+  equippedSuper?: SuperArtId | null;
   graphics: GraphicsQuality;
   autoFire: boolean;
   coopActive?: boolean;
@@ -254,6 +262,13 @@ export class BattleEngine {
   private phaseTransOriginX = 960;
   private phaseTransOriginY = 360;
   private phaseTransFlash = 0;
+  // Super Art Beam / Shield visuals & Devil head-detach state
+  private superBeamTimer = 0;
+  private superBeamY = 400;
+  private superBeamDir = 1;
+  private superBeamColor = '#06b6d4';
+  private superShieldTimer = 0;
+  private devilHeadDetached = 0;
 
   // Tutorial state
   private tutorialStep = 0;
@@ -398,8 +413,13 @@ export class BattleEngine {
       this.setBanner('ОБУЧЕНИЕ', 1.5);
     } else {
       this.bossDef = getBoss(opts.stageId as BossId);
-      // Овощебаза & Металлический Дракон always run all 3 iconic phases!
-      this.totalPhases = opts.stageId === 'veggie_gang' || opts.stageId === 'metal_dragon' ? 3 : meta.phases;
+      // Овощебаза, Металлический Дракон & Дьявол always run all 3 iconic phases!
+      this.totalPhases =
+        opts.stageId === 'veggie_gang' ||
+        opts.stageId === 'metal_dragon' ||
+        opts.stageId === 'the_devil'
+          ? 3
+          : meta.phases;
       this.bossMaxHp = Math.round(this.bossDef.baseHp * meta.hpMult);
       this.bossHp = this.bossMaxHp;
       if (opts.stageId === 'veggie_gang') {
@@ -408,23 +428,27 @@ export class BattleEngine {
         this.veggieBgImg = img;
       }
       this.bBaseX =
-        opts.stageId === 'veggie_gang'
-          ? 1005
-          : opts.stageId === 'metal_dragon'
-            ? 990
-            : opts.stageId === 'astra_sphinx' || opts.stageId === 'cyber_queen'
-              ? 950
-              : 965;
+        opts.stageId === 'the_devil'
+          ? 640
+          : opts.stageId === 'veggie_gang'
+            ? 1005
+            : opts.stageId === 'metal_dragon'
+              ? 990
+              : opts.stageId === 'astra_sphinx' || opts.stageId === 'cyber_queen'
+                ? 950
+                : 965;
       this.bBaseY =
-        opts.stageId === 'veggie_gang'
-          ? GROUND_Y - 122
-          : opts.stageId === 'metal_dragon'
-            ? 345
-            : opts.stageId === 'nitro_kraken'
-              ? 450
-              : opts.stageId === 'chrono_titan' || opts.stageId === 'magma_golem'
-                ? 410
-                : 330;
+        opts.stageId === 'the_devil'
+          ? 270
+          : opts.stageId === 'veggie_gang'
+            ? GROUND_Y - 122
+            : opts.stageId === 'metal_dragon'
+              ? 345
+              : opts.stageId === 'nitro_kraken'
+                ? 450
+                : opts.stageId === 'chrono_titan' || opts.stageId === 'magma_golem'
+                  ? 410
+                  : 330;
       this.bx = this.bBaseX;
       this.by = this.bBaseY;
 
@@ -495,6 +519,13 @@ export class BattleEngine {
         // Pure open garden ground so jumping over dirt & dodging onion tears feels classic!
         this.platforms = [];
         this.px = 185;
+      } else if (opts.stageId === 'the_devil') {
+        this.platforms = [
+          { x: 185, y: 455, w: 170 },
+          { x: 555, y: 430, w: 170 },
+          { x: 925, y: 455, w: 170 },
+        ];
+        this.px = 200;
       } else {
         this.platforms = [
           { x: 210, y: 460, w: 165 },
@@ -503,11 +534,13 @@ export class BattleEngine {
         ];
       }
       this.setBanner(
-        opts.stageId === 'metal_dragon'
-          ? 'ФИНАЛЬНЫЙ БОСС!'
-          : opts.stageId === 'sky_baron'
-            ? 'ВОЗДУШНЫЙ БОЙ!'
-            : 'ГОТОВЬСЯ! В БОЙ!',
+        opts.stageId === 'the_devil'
+          ? 'ДЬЯВОЛ — ФИНАЛЬНЫЙ БОЙ!'
+          : opts.stageId === 'metal_dragon'
+            ? 'ФИНАЛЬНЫЙ БОСС!'
+            : opts.stageId === 'sky_baron'
+              ? 'ВОЗДУШНЫЙ БОЙ!'
+              : 'ГОТОВЬСЯ! В БОЙ!',
         1.7
       );
     }
@@ -1389,6 +1422,10 @@ export class BattleEngine {
     }
 
     // Passive coffee charm EX fill
+    if (this.superBeamTimer > 0) this.superBeamTimer = Math.max(0, this.superBeamTimer - dt);
+    if (this.superShieldTimer > 0) this.superShieldTimer = Math.max(0, this.superShieldTimer - dt);
+    if (this.devilHeadDetached > 0) this.devilHeadDetached = Math.max(0, this.devilHeadDetached - dt);
+
     if (this.hp > 0 && this.opts.equippedCharm === 'coffee_ex') {
       this.exCharge = Math.min(500, this.exCharge + dt * 20);
     }
@@ -1957,27 +1994,75 @@ export class BattleEngine {
     const exBaseY = this.isPlane ? this.py : this.py - 36;
     if (isSuperNova) {
       this.exCharge = 0;
-      this.setBanner('ГИПЕР-ЛУЧ!', 1.0);
-      this.shakeMag = 14;
-      this.hitstop = 0.06;
-      this.invulnTimer = Math.max(this.invulnTimer, 0.9);
-      arcadeAudio.exSpecial();
-      for (let i = -2; i <= 2; i++) {
-        this.playerBullets.push({
-          x: this.px + 30,
-          y: exBaseY + i * 24,
-          vx: this.facing * 1250,
-          vy: i * 40,
-          radius: 26,
-          damage: 90,
-          color: i % 2 === 0 ? '#06b6d4' : '#facc15',
-          accent: '#ffffff',
-          weapon: this.activeWeapon,
-          life: 1.1,
-          maxLife: 1.1,
-          isEx: true,
-          pierce: true,
-        });
+      const superArt = this.opts.equippedSuper;
+      if (superArt === 'super_beam') {
+        // Super Art I: Massive Energy Beam dealing exactly 250 damage + sound!
+        this.superBeamTimer = 0.85;
+        this.superBeamY = exBaseY;
+        this.superBeamDir = this.facing;
+        this.superBeamColor = '#06b6d4';
+        this.setBanner('УЛЬТА I: ЛУЧ! (-250 HP)', 1.25);
+        this.shakeMag = 16;
+        this.hitstop = 0.08;
+        this.invulnTimer = Math.max(this.invulnTimer, 1.0);
+        arcadeAudio.superBeam();
+        this.bossHp = Math.max(0, this.bossHp - 250);
+        this.bossHitFlash = 0.25;
+        this.spawnBurst(this.bx, this.by, 24, '#06b6d4');
+        this.spawnBurst(this.px + this.facing * 50, exBaseY, 16, '#fef08a');
+        // Clear enemy projectiles hit by the giant beam
+        for (let i = this.enemyBullets.length - 1; i >= 0; i--) {
+          const eb = this.enemyBullets[i];
+          if (!eb.isTarget && Math.abs(eb.y - exBaseY) <= 115) {
+            this.spawnBurst(eb.x, eb.y, 4, '#fef08a');
+            this.enemyBullets.splice(i, 1);
+          }
+        }
+      } else if (superArt === 'super_shield') {
+        this.superShieldTimer = 4.5;
+        this.invulnTimer = Math.max(this.invulnTimer, 4.5);
+        this.setBanner('УЛЬТА II: ЗОЛОТОЙ ЩИТ!', 1.25);
+        this.shakeMag = 10;
+        arcadeAudio.superShield();
+        this.bossHp = Math.max(0, this.bossHp - 100);
+        this.bossHitFlash = 0.16;
+        this.spawnBurst(this.px, exBaseY, 22, '#facc15');
+      } else if (superArt === 'super_giant') {
+        this.superBeamTimer = 1.0;
+        this.superBeamY = exBaseY;
+        this.superBeamDir = this.facing;
+        this.superBeamColor = '#a855f7';
+        this.setBanner('УЛЬТА III: ГИГАНТ! (-350 HP)', 1.3);
+        this.shakeMag = 18;
+        this.hitstop = 0.09;
+        this.invulnTimer = Math.max(this.invulnTimer, 1.15);
+        arcadeAudio.superBeam();
+        this.bossHp = Math.max(0, this.bossHp - 350);
+        this.bossHitFlash = 0.3;
+        this.spawnBurst(this.bx, this.by, 32, '#f0abfc');
+      } else {
+        this.setBanner('ГИПЕР-ЛУЧ!', 1.0);
+        this.shakeMag = 14;
+        this.hitstop = 0.06;
+        this.invulnTimer = Math.max(this.invulnTimer, 0.9);
+        arcadeAudio.exSpecial();
+        for (let i = -2; i <= 2; i++) {
+          this.playerBullets.push({
+            x: this.px + 30,
+            y: exBaseY + i * 24,
+            vx: this.facing * 1250,
+            vy: i * 40,
+            radius: 26,
+            damage: 90,
+            color: i % 2 === 0 ? '#06b6d4' : '#facc15',
+            accent: '#ffffff',
+            weapon: this.activeWeapon,
+            life: 1.1,
+            maxLife: 1.1,
+            isEx: true,
+            pierce: true,
+          });
+        }
       }
     } else {
       this.exCharge -= 100;
@@ -2524,7 +2609,15 @@ export class BattleEngine {
 
   private damagePlayer(): void {
     const smokeDashImmune = this.dashTimer > 0 && this.opts.equippedCharm === 'smoke_dash';
-    if (this.hp <= 0 || smokeDashImmune || this.invulnTimer > 0 || this.bossDeadTimer > 0 || this.finished) return;
+    if (
+      this.hp <= 0 ||
+      smokeDashImmune ||
+      this.superShieldTimer > 0 ||
+      this.invulnTimer > 0 ||
+      this.bossDeadTimer > 0 ||
+      this.finished
+    )
+      return;
     this.hp -= 1;
     this.damageTaken += 1;
     this.invulnTimer = 1.45;
@@ -2902,13 +2995,18 @@ export class BattleEngine {
         this.bx = 950 + Math.cos(this.bossAnim * 2.1) * 85;
         this.by = 340 + Math.sin(this.bossAnim * 2.9) * 165;
       }
+    } else if (this.opts.stageId === 'the_devil') {
+      // Devil towers in the middle-center background!
+      this.bx = 640 + Math.sin(this.bossAnim * 0.9 * sway) * 20;
+      this.by = 268 + Math.cos(this.bossAnim * 1.4) * 10;
     } else {
       this.bx = this.bBaseX + Math.cos(this.bossAnim * 1.2 * sway) * 65;
       this.by = this.bBaseY + Math.sin(this.bossAnim * 2.0 * sway) * 80;
     }
 
-    // Explicit boss body contact damage (smoke dash passes cleanly through; no unfair hit for veggie_gang Carrot/Onion background!)
+    // Explicit boss body contact damage (smoke dash passes cleanly through; no unfair hit for veggie_gang Carrot/Onion or Devil background!)
     const skipContact =
+      this.opts.stageId === 'the_devil' ||
       (this.opts.stageId === 'veggie_gang' &&
         (this.bossPhase >= 2 || this.veggieTransitionGrace > 0)) ||
       (this.opts.stageId === 'metal_dragon' && this.dragonFlyBgTimer > 0);
@@ -3850,16 +3948,279 @@ export class BattleEngine {
         this.emitBattleSfx('boss_shot');
         this.bossAttackTimer = isExpert ? 1.15 : 1.65;
       }
-    } else {
-      // Astra Sphinx — grand solar finale
+    } else if (this.opts.stageId === 'the_devil') {
+      // Final Boss Devil — 3 signature brutal attacks:
+      // 0: Snake head sweeping horizontally in an arc (jump over or smoke-dash through!)
+      // 1: Spider head detaches & drops onto player's spot, then hops aggressively toward player!
+      // 2: Summons 2-3 walking candy companions with rifles (fire every ~5s, some pink parryable!)
       if (this.bossPatternIdx === 0) {
-        // Galaxy spiral prism burst
-        const n = p >= 3 || isExpert ? 8 : 6;
+        const fromRight = Math.random() < 0.5;
+        this.devilHeadDetached = 3.0;
+        this.enemyBullets.push({
+          x: fromRight ? ARENA_W + 90 : -90,
+          y: GROUND_Y - 56,
+          baseY: GROUND_Y - 62,
+          waveAmp: 82,
+          waveFreq: 3.1,
+          wavePhase: 0,
+          vx: (fromRight ? -1 : 1) * (410 + p * 55) * speed,
+          vy: 0,
+          radius: 42,
+          color: '#111827',
+          parryable: false,
+          kind: 'devil_snake',
+          life: 4.5,
+          maxLife: 4.5,
+        });
+        arcadeAudio.devilSnake();
+        this.setBanner('ЗМЕЙКА! ПРЫГАЙ ИЛИ ДЫМ-РЫВОК!', 1.1);
+        this.bossAttackTimer = isExpert ? 1.9 : 2.55;
+      } else if (this.bossPatternIdx === 1) {
+        const targetX = Math.max(90, Math.min(ARENA_W - 90, this.px));
+        this.devilHeadDetached = 3.4;
+        this.enemyBullets.push({
+          x: targetX,
+          y: 120,
+          tx: targetX,
+          ty: GROUND_Y - 40,
+          vx: 0,
+          vy: 0,
+          radius: 36,
+          color: '#dc2626',
+          parryable: false,
+          kind: 'devil_spider_warn',
+          life: 4.2,
+          maxLife: 4.2,
+          warnTimer: 0.72,
+          spiderHopTimer: 0.65,
+        });
+        arcadeAudio.devilSpider();
+        this.bossAttackTimer = isExpert ? 2.1 : 2.75;
+      } else {
+        const aliveCandies = this.enemyBullets.filter((b) => b.kind === 'devil_candy').length;
+        const spawnCount = Math.min(Math.max(0, 4 - aliveCandies), Math.random() < 0.55 ? 3 : 2);
+        for (let i = 0; i < spawnCount; i++) {
+          const fromLeft = i % 2 === 0;
+          this.enemyBullets.push({
+            x: fromLeft ? -35 - i * 48 : ARENA_W + 35 + i * 48,
+            y: GROUND_Y - 26,
+            vx: (fromLeft ? 1 : -1) * (115 + Math.random() * 45) * speed,
+            vy: 0,
+            radius: 26,
+            color: i % 2 === 0 ? '#f43f5e' : '#38bdf8',
+            parryable: false,
+            kind: 'devil_candy',
+            life: 14,
+            maxLife: 14,
+            destructible: true,
+            hp: 52,
+            candyShootTimer: 2.2 + i * 0.9,
+          });
+        }
+        arcadeAudio.devilCandy();
+        this.bossAttackTimer = isExpert ? 2.3 : 3.1;
+      }
+    } else if (this.opts.stageId === 'ghost_conductor') {
+      if (this.bossPatternIdx === 0) {
+        for (let i = 0; i < 4; i++) {
+          this.enemyBullets.push({
+            x: this.bx - 70,
+            y: 260 + i * 85,
+            vx: -(330 + i * 35) * speed,
+            vy: Math.sin(i) * 40,
+            radius: i === 2 ? 22 : 17,
+            color: i === 2 ? '#ff2e97' : '#22d3ee',
+            parryable: i === 2,
+            kind: i === 2 ? 'buoy' : 'ring',
+            life: 4.8,
+            maxLife: 4.8,
+          });
+        }
+        this.emitBattleSfx('boss_cry');
+        this.bossAttackTimer = isExpert ? 1.1 : 1.55;
+      } else if (this.bossPatternIdx === 1) {
+        this.enemyBullets.push({
+          x: this.bx - 90,
+          y: GROUND_Y - 28,
+          vx: -480 * speed,
+          vy: 0,
+          radius: 26,
+          color: '#06b6d4',
+          parryable: false,
+          kind: 'wave',
+          life: 4.2,
+          maxLife: 4.2,
+        });
+        this.emitBattleSfx('boss_heavy');
+        this.bossAttackTimer = isExpert ? 1.1 : 1.5;
+      } else {
+        const n = p >= 2 ? 7 : 5;
+        for (let i = 0; i < n; i++) {
+          const ang = (i / n) * Math.PI * 2 + this.bossAnim;
+          this.enemyBullets.push({
+            x: this.bx,
+            y: this.by,
+            vx: Math.cos(ang) * 300 * speed,
+            vy: Math.sin(ang) * 300 * speed,
+            radius: 17,
+            color: i === 0 ? '#ff2e97' : '#a5f3fc',
+            parryable: i === 0,
+            kind: 'orb',
+            life: 4.6,
+            maxLife: 4.6,
+          });
+        }
+        this.emitBattleSfx('boss_summon');
+        this.bossAttackTimer = isExpert ? 1.15 : 1.6;
+      }
+    } else if (this.opts.stageId === 'clockwork_reaper') {
+      if (this.bossPatternIdx === 0) {
+        const ly = p >= 2 ? this.py - 32 : 380;
+        this.enemyBullets.push({
+          x: 0,
+          y: ly,
+          vx: 0,
+          vy: 0,
+          radius: 20,
+          w: this.bx - 80,
+          h: 32,
+          color: '#facc15',
+          parryable: false,
+          kind: 'laser_warn',
+          life: 1.45,
+          maxLife: 1.45,
+          warnTimer: 0.78,
+        });
+        this.emitBattleSfx('boss_laser');
+        this.bossAttackTimer = isExpert ? 1.2 : 1.65;
+      } else if (this.bossPatternIdx === 1) {
+        for (let i = 0; i < 6; i++) {
+          const ang = Math.PI + (i - 2.5) * 0.22;
+          this.enemyBullets.push({
+            x: this.bx - 60,
+            y: this.by,
+            vx: Math.cos(ang) * 360 * speed,
+            vy: Math.sin(ang) * 360 * speed,
+            radius: 19,
+            color: i === 2 ? '#ff2e97' : '#d97706',
+            parryable: i === 2,
+            kind: 'gear',
+            life: 4.8,
+            maxLife: 4.8,
+            angle: ang,
+          });
+        }
+        this.emitBattleSfx('boss_shot');
+        this.bossAttackTimer = isExpert ? 1.05 : 1.5;
+      } else {
+        this.enemyBullets.push({
+          x: this.bx - 90,
+          y: GROUND_Y - 120,
+          vx: -390 * speed,
+          vy: 0,
+          radius: 26,
+          color: '#fef08a',
+          parryable: false,
+          kind: 'fist',
+          life: 4.2,
+          maxLife: 4.2,
+        });
+        this.emitBattleSfx('boss_heavy');
+        this.bossAttackTimer = isExpert ? 1.15 : 1.6;
+      }
+    } else if (this.opts.stageId === 'candy_baron') {
+      if (this.bossPatternIdx === 0) {
+        for (let i = 0; i < 4; i++) {
+          const pink = i === 1;
+          this.enemyBullets.push({
+            x: this.bx - 60,
+            y: this.by - 20,
+            vx: -(240 + i * 95) * speed,
+            vy: -(280 + i * 50),
+            radius: pink ? 22 : 17,
+            color: pink ? '#ff2e97' : '#facc15',
+            parryable: pink,
+            kind: 'orb',
+            life: 5.5,
+            maxLife: 5.5,
+            gravity: 780,
+            bounces: 3,
+          });
+        }
+        this.emitBattleSfx('boss_shot');
+        this.bossAttackTimer = isExpert ? 1.1 : 1.55;
+      } else {
+        const n = p >= 2 ? 8 : 6;
+        for (let i = 0; i < n; i++) {
+          const ang = Math.PI + (i - (n - 1) / 2) * 0.24;
+          this.enemyBullets.push({
+            x: this.bx - 50,
+            y: this.by,
+            vx: Math.cos(ang) * 350 * speed,
+            vy: Math.sin(ang) * 350 * speed,
+            radius: 18,
+            color: i % 3 === 0 ? '#ff2e97' : '#ec4899',
+            parryable: i % 3 === 0,
+            kind: 'star',
+            life: 4.8,
+            maxLife: 4.8,
+            angle: ang,
+          });
+        }
+        this.emitBattleSfx('boss_shot_hi');
+        this.bossAttackTimer = isExpert ? 1.05 : 1.5;
+      }
+    } else if (this.opts.stageId === 'ember_pharaoh') {
+      if (this.bossPatternIdx === 0) {
+        const gx = Math.max(140, Math.min(820, this.px));
+        for (const sx of [gx, Math.max(140, Math.min(820, gx + (gx < 450 ? 220 : -220)))]) {
+          this.enemyBullets.push({
+            x: sx - 28,
+            y: 0,
+            vx: 0,
+            vy: 0,
+            radius: 28,
+            w: 56,
+            h: GROUND_Y,
+            color: '#f97316',
+            parryable: false,
+            kind: 'laser_warn',
+            life: 1.45,
+            maxLife: 1.45,
+            warnTimer: 0.8,
+          });
+        }
+        this.emitBattleSfx('boss_summon');
+        this.bossAttackTimer = isExpert ? 1.3 : 1.8;
+      } else {
+        for (let i = 0; i < 2; i++) {
+          this.enemyBullets.push({
+            x: this.bx - 60,
+            y: this.by + (i === 0 ? -80 : 80),
+            vx: -230 * speed,
+            vy: i === 0 ? -70 : 70,
+            radius: 20,
+            color: i === 1 ? '#ff2e97' : '#f59e0b',
+            parryable: i === 1,
+            kind: 'homing',
+            destructible: true,
+            hp: 26,
+            life: 4.0,
+            maxLife: 4.0,
+          });
+        }
+        this.emitBattleSfx('boss_shot_lo');
+        this.bossAttackTimer = isExpert ? 1.15 : 1.6;
+      }
+    } else {
+      // Astra Sphinx (homing solar orbs are now DESTRUCTIBLE when shot!)
+      if (this.bossPatternIdx === 0) {
+        const n = p >= 3 || isExpert ? 9 : 6;
         for (let i = 0; i < n; i++) {
           const ang = (i / n) * Math.PI * 2 + this.bossAnim;
           const pink = i % 3 === 0;
           this.enemyBullets.push({
-            x: this.bx - 20,
+            x: this.bx,
             y: this.by,
             vx: Math.cos(ang) * 320 * speed,
             vy: Math.sin(ang) * 320 * speed,
@@ -3875,7 +4236,7 @@ export class BattleEngine {
         this.emitBattleSfx('boss_shot_hi');
         this.bossAttackTimer = isExpert ? 1.05 : 1.55;
       } else if (this.bossPatternIdx === 1) {
-        // Homing solar orbs
+        // Destructible homing solar orbs (player can shoot & destroy them!)
         const n = p >= 2 || isExpert ? 2 : 1;
         for (let i = 0; i < n; i++) {
           this.enemyBullets.push({
@@ -3883,10 +4244,12 @@ export class BattleEngine {
             y: this.by + (i === 0 ? -90 : 90),
             vx: -240 * speed,
             vy: (i === 0 ? -80 : 80),
-            radius: 19,
+            radius: 20,
             color: i === 1 ? '#ff2e97' : '#3b82f6',
             parryable: i === 1,
             kind: 'homing',
+            destructible: true,
+            hp: 26,
             life: 3.8,
             maxLife: 3.8,
           });
@@ -4142,6 +4505,104 @@ export class BattleEngine {
         if (p2Alive && p2x + pRad > rx && p2x - pRad < rx + w && p2y + pRad > ry && p2y - pRad < ry + h) {
           this.damagePlayer2();
         }
+      } else if (b.kind === 'devil_spider_warn') {
+        b.warnTimer = (b.warnTimer ?? 0) - dt;
+        if ((b.warnTimer ?? 0) <= 0) {
+          b.kind = 'devil_spider';
+          b.x = b.tx ?? px;
+          b.y = -40;
+          b.vy = 920;
+          b.vx = 0;
+          this.shakeMag = Math.max(this.shakeMag, 10);
+          arcadeAudio.devilSpider();
+        }
+      } else if (b.kind === 'devil_spider') {
+        const grav = 1520;
+        b.vy += grav * dt;
+        b.x += b.vx * dt;
+        b.y += b.vy * dt;
+        if (b.y >= GROUND_Y - b.radius) {
+          b.y = GROUND_Y - b.radius;
+          if (Math.abs(b.vy) > 260) {
+            this.shakeMag = Math.max(this.shakeMag, 7);
+            this.spawnBurst(b.x, GROUND_Y, 10, '#dc2626');
+          }
+          b.vy = 0;
+          b.vx *= 0.85;
+          b.spiderHopTimer = (b.spiderHopTimer ?? 0.7) - dt;
+          if (b.spiderHopTimer <= 0) {
+            const targetX = p2Alive && Math.hypot(p2x - b.x, p2y - b.y) < Math.hypot(px - b.x, py - b.y) ? p2x : px;
+            const dir = targetX >= b.x ? 1 : -1;
+            b.vx = dir * (250 + Math.random() * 110) * DIFFICULTY_META[this.opts.difficulty].speedMult;
+            b.vy = -590;
+            b.spiderHopTimer = 0.72 + Math.random() * 0.45;
+            arcadeAudio.devilSpider();
+          }
+        }
+        b.x = Math.max(40, Math.min(ARENA_W - 40, b.x));
+        if (this.hp > 0 && Math.hypot(b.x - px, b.y - py) <= b.radius + pRad - 6) {
+          this.damagePlayer();
+        } else if (p2Alive && Math.hypot(b.x - p2x, b.y - p2y) <= b.radius + pRad - 6) {
+          this.damagePlayer2();
+        }
+        if (b.life <= 0) this.enemyBullets.splice(i, 1);
+        continue;
+      } else if (b.kind === 'devil_snake') {
+        const age = b.maxLife - b.life;
+        b.x += b.vx * dt;
+        b.y = (b.baseY ?? GROUND_Y - 62) - Math.abs(Math.sin(age * (b.waveFreq ?? 3.1))) * (b.waveAmp ?? 82);
+        b.angle = b.vx < 0 ? 0 : Math.PI;
+        if (this.hp > 0 && Math.hypot(b.x - px, b.y - py) <= b.radius + pRad - 8) {
+          // Player can smoke-dash through or jump over!
+          this.damagePlayer();
+        } else if (p2Alive && Math.hypot(b.x - p2x, b.y - p2y) <= b.radius + pRad - 8) {
+          this.damagePlayer2();
+        }
+        if (b.life <= 0 || b.x < -220 || b.x > ARENA_W + 220) this.enemyBullets.splice(i, 1);
+        continue;
+      } else if (b.kind === 'devil_candy') {
+        const targetX = p2Alive && Math.abs(p2x - b.x) < Math.abs(px - b.x) ? p2x : px;
+        const targetY = p2Alive && Math.abs(p2x - b.x) < Math.abs(px - b.x) ? p2y : py;
+        const desiredDir = targetX >= b.x ? 1 : -1;
+        const dist = Math.abs(targetX - b.x);
+        const spd = 115 * DIFFICULTY_META[this.opts.difficulty].speedMult;
+        if (dist > 220) {
+          b.vx += (desiredDir * spd - b.vx) * Math.min(1, dt * 4);
+        } else if (dist < 110) {
+          b.vx += (-desiredDir * spd * 0.7 - b.vx) * Math.min(1, dt * 4);
+        } else {
+          b.vx *= 0.9;
+        }
+        b.x += b.vx * dt;
+        b.y = GROUND_Y - 26;
+        b.candyShootTimer = (b.candyShootTimer ?? 5.0) - dt;
+        if (b.candyShootTimer <= 0 && b.x > 25 && b.x < ARENA_W - 25) {
+          const ang = Math.atan2(targetY - (b.y - 10), targetX - b.x);
+          const parry = Math.random() < 0.35;
+          const bSpd = 225 * DIFFICULTY_META[this.opts.difficulty].speedMult;
+          this.enemyBullets.push({
+            x: b.x + desiredDir * 22,
+            y: b.y - 10,
+            vx: Math.cos(ang) * bSpd,
+            vy: Math.sin(ang) * bSpd,
+            radius: parry ? 18 : 13,
+            color: parry ? '#ff2e97' : '#facc15',
+            parryable: parry,
+            kind: 'orb',
+            life: 6.5,
+            maxLife: 6.5,
+          });
+          this.spawnBurst(b.x + desiredDir * 24, b.y - 10, 5, '#fef08a');
+          this.emitBattleSfx('boss_shot');
+          b.candyShootTimer = 5.0;
+        }
+        if (this.hp > 0 && Math.hypot(b.x - px, b.y - py) <= b.radius + pRad - 6) {
+          this.damagePlayer();
+        } else if (p2Alive && Math.hypot(b.x - p2x, b.y - p2y) <= b.radius + pRad - 6) {
+          this.damagePlayer2();
+        }
+        if (b.life <= 0) this.enemyBullets.splice(i, 1);
+        continue;
       } else {
         if (b.kind === 'dragon_fireball') {
           const age = b.maxLife - b.life;
@@ -4552,6 +5013,60 @@ export class BattleEngine {
     this.drawPlayerBullets(ctx);
     this.drawEnemyBullets(ctx);
     this.drawParticles(ctx);
+
+    // Super Art I / III massive energy beam & Super Art II golden invincibility shield!
+    if (this.superBeamTimer > 0) {
+      const ratio = Math.min(1, this.superBeamTimer / 0.85);
+      const beamH = 128 * (0.45 + ratio * 0.55);
+      const bx0 = this.superBeamDir >= 0 ? this.px + 26 : 0;
+      const bw = this.superBeamDir >= 0 ? ARENA_W - bx0 + 40 : this.px - 26;
+      ctx.save();
+      ctx.globalAlpha = Math.min(1, ratio * 1.4);
+      ctx.fillStyle = this.superBeamColor;
+      ctx.fillRect(bx0, this.superBeamY - beamH / 2, bw, beamH);
+      ctx.strokeStyle = INK;
+      ctx.lineWidth = 6;
+      ctx.strokeRect(bx0, this.superBeamY - beamH / 2, bw, beamH);
+      ctx.fillStyle = '#fef08a';
+      ctx.fillRect(bx0, this.superBeamY - beamH * 0.28, bw, beamH * 0.56);
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(bx0, this.superBeamY - beamH * 0.14, bw, beamH * 0.28);
+      // Muzzle shock rings
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 6;
+      for (let k = 0; k < 3; k++) {
+        ctx.beginPath();
+        ctx.ellipse(
+          this.px + this.superBeamDir * (48 + k * 75 + (1 - ratio) * 180),
+          this.superBeamY,
+          20,
+          beamH * 0.58,
+          0,
+          0,
+          Math.PI * 2
+        );
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+    if (this.superShieldTimer > 0) {
+      ctx.save();
+      const pulseR = 54 + Math.sin(this.elapsed * 18) * 5;
+      const sy = this.isPlane ? this.py : this.py - 34;
+      ctx.fillStyle = 'rgba(250, 204, 21, 0.18)';
+      ctx.strokeStyle = '#facc15';
+      ctx.lineWidth = 5;
+      ctx.beginPath();
+      ctx.arc(this.px, sy, pulseR, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.arc(this.px, sy, pulseR - 8, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
 
     // Dramatic comic-book phase transition rays, shockwave rings & screen flash!
     if (this.phaseTransTimer > 0) {
@@ -7608,6 +8123,280 @@ export class BattleEngine {
       if (tongueFlip) {
         ctx.restore();
       }
+    } else if (this.opts.stageId === 'the_devil') {
+      // THE DEVIL — Towering infernal throne boss in center background
+      // Infernal wings behind shoulders
+      for (const side of [-1, 1]) {
+        ctx.save();
+        ctx.scale(side, 1);
+        ctx.fillStyle = flash ? '#ffffff' : '#1f2937';
+        ctx.strokeStyle = INK;
+        ctx.lineWidth = 5;
+        ctx.beginPath();
+        ctx.moveTo(48, -20);
+        ctx.lineTo(175, -110 + pulse * 2.5);
+        ctx.lineTo(155, -15);
+        ctx.lineTo(132, 30);
+        ctx.lineTo(62, 42);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+        ctx.restore();
+      }
+      // Pitchfork throne silhouette
+      ctx.fillStyle = '#450a0a';
+      ctx.strokeStyle = '#facc15';
+      ctx.lineWidth = 5;
+      ctx.beginPath();
+      ctx.roundRect(-84, 30, 168, 180, 18);
+      ctx.fill();
+      ctx.stroke();
+      // Devil broad furred torso
+      ctx.fillStyle = flash ? '#ffffff' : '#111827';
+      ctx.strokeStyle = INK;
+      ctx.lineWidth = 6;
+      ctx.beginPath();
+      ctx.moveTo(-64, 150);
+      ctx.quadraticCurveTo(-86, 20, -48, -22);
+      ctx.lineTo(48, -22);
+      ctx.quadraticCurveTo(86, 20, 64, 150);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      // Crimson chest tuff
+      ctx.fillStyle = '#7f1d1d';
+      ctx.beginPath();
+      ctx.ellipse(0, 32, 30, 48, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      // Neck & either detached smoking collar OR menacing horned head!
+      if (this.devilHeadDetached > 0 && !isKo) {
+        ctx.fillStyle = '#dc2626';
+        ctx.beginPath();
+        ctx.ellipse(0, -24, 34, 12, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = 'rgba(250,204,21,0.55)';
+        for (let s = -1; s <= 1; s++) {
+          ctx.beginPath();
+          ctx.arc(s * 18, -46 - ((this.elapsed * 45 + s * 10) % 28), 11, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      } else {
+        // Curved horns
+        for (const side of [-1, 1]) {
+          ctx.fillStyle = '#fef3c7';
+          ctx.strokeStyle = INK;
+          ctx.lineWidth = 5;
+          ctx.beginPath();
+          ctx.moveTo(side * 24, -74);
+          ctx.quadraticCurveTo(side * 76, -124, side * 52, -162);
+          ctx.quadraticCurveTo(side * 38, -112, side * 12, -84);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+        }
+        // Head
+        ctx.fillStyle = flash ? '#ffffff' : '#111827';
+        ctx.beginPath();
+        ctx.ellipse(0, -56, 62, 54, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        // Glowing yellow demon eyes
+        for (const side of [-1, 1]) {
+          ctx.fillStyle = bp >= 3 ? '#ef4444' : '#facc15';
+          ctx.beginPath();
+          ctx.ellipse(side * 24, -64, 16, 12, side * 0.22, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+          ctx.fillStyle = '#09090b';
+          ctx.beginPath();
+          ctx.ellipse(side * 22, -64, 5, 8, 0, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        // Wicked toothy grin
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath();
+        ctx.moveTo(-34, -36);
+        ctx.quadraticCurveTo(0, -10, 34, -36);
+        ctx.quadraticCurveTo(0, -24, -34, -36);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+      }
+      // Golden pitchfork held beside throne
+      ctx.strokeStyle = '#facc15';
+      ctx.lineWidth = 8;
+      ctx.beginPath();
+      ctx.moveTo(106, 148);
+      ctx.lineTo(106, -98);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(84, -98);
+      ctx.lineTo(84, -142);
+      ctx.moveTo(106, -98);
+      ctx.lineTo(106, -152);
+      ctx.moveTo(128, -98);
+      ctx.lineTo(128, -142);
+      ctx.moveTo(84, -98);
+      ctx.lineTo(128, -98);
+      ctx.stroke();
+    } else if (this.opts.stageId === 'ghost_conductor') {
+      // Spectral Phantom Train Conductor
+      ctx.fillStyle = flash ? '#ffffff' : '#0e7490';
+      ctx.strokeStyle = INK;
+      ctx.lineWidth = 6;
+      ctx.beginPath();
+      ctx.moveTo(-64, 118);
+      ctx.quadraticCurveTo(-84, -30, 0, -90);
+      ctx.quadraticCurveTo(84, -30, 64, 118);
+      ctx.lineTo(30, 92);
+      ctx.lineTo(0, 122);
+      ctx.lineTo(-30, 92);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      // Glowing lantern eye chest
+      ctx.fillStyle = '#fef08a';
+      ctx.beginPath();
+      ctx.arc(0, 18, 22, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      // Conductor peaked cap
+      ctx.fillStyle = '#1e293b';
+      ctx.beginPath();
+      ctx.roundRect(-62, -98, 124, 34, 12);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#facc15';
+      ctx.fillRect(-52, -74, 104, 8);
+      // Phantom eyes
+      ctx.fillStyle = bp >= 3 ? '#ff2e97' : '#a5f3fc';
+      for (const side of [-1, 1]) {
+        ctx.beginPath();
+        ctx.arc(side * 24, -32, 13, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      }
+    } else if (this.opts.stageId === 'clockwork_reaper') {
+      // Brass Chronos Reaper with spinning clock halo
+      ctx.save();
+      ctx.rotate(this.bossAnim * 1.4);
+      ctx.strokeStyle = '#facc15';
+      ctx.lineWidth = 8;
+      this.drawGearShape(ctx, 0, -10, 108, 12);
+      ctx.restore();
+      ctx.fillStyle = flash ? '#ffffff' : '#78350f';
+      ctx.strokeStyle = INK;
+      ctx.lineWidth = 6;
+      ctx.beginPath();
+      ctx.arc(0, 0, 74, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      // Clock face
+      ctx.fillStyle = '#fef3c7';
+      ctx.beginPath();
+      ctx.arc(0, 0, 56, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      // Glowing reaper scythe blade
+      ctx.fillStyle = '#cbd5e1';
+      ctx.beginPath();
+      ctx.moveTo(-40, -76);
+      ctx.quadraticCurveTo(-136, -98, -124, 30);
+      ctx.quadraticCurveTo(-96, -42, -32, -52);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      // Angry clock eyes
+      ctx.fillStyle = '#dc2626';
+      for (const side of [-1, 1]) {
+        ctx.beginPath();
+        ctx.arc(side * 20, -10, 10, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    } else if (this.opts.stageId === 'candy_baron') {
+      // Giant Striped Candy Castle Baron
+      ctx.fillStyle = flash ? '#ffffff' : '#f43f5e';
+      ctx.strokeStyle = INK;
+      ctx.lineWidth = 6;
+      ctx.beginPath();
+      ctx.roundRect(-78, -68, 156, 174, 40);
+      ctx.fill();
+      ctx.stroke();
+      // Frosting roof crown
+      ctx.fillStyle = '#fdf2f8';
+      ctx.beginPath();
+      ctx.moveTo(-88, -56);
+      ctx.lineTo(-56, -122);
+      ctx.lineTo(0, -90);
+      ctx.lineTo(56, -122);
+      ctx.lineTo(88, -56);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      // Peppermint bow-tie
+      ctx.fillStyle = '#38bdf8';
+      ctx.beginPath();
+      ctx.arc(-22, 68, 16, 0, Math.PI * 2);
+      ctx.arc(22, 68, 16, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      // Eyes & goofy grin
+      ctx.fillStyle = '#fef08a';
+      for (const side of [-1, 1]) {
+        ctx.beginPath();
+        ctx.ellipse(side * 28, -14, 15, 19, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = INK;
+        ctx.beginPath();
+        ctx.arc(side * 24, -12, 6, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#fef08a';
+      }
+      ctx.fillStyle = '#7f1d1d';
+      ctx.beginPath();
+      ctx.arc(0, 26, 26, 0, Math.PI);
+      ctx.fill();
+      ctx.stroke();
+    } else if (this.opts.stageId === 'ember_pharaoh') {
+      // Volcanic Obsidian Pharaoh
+      for (const side of [-1, 1]) {
+        ctx.fillStyle = flash ? '#ffffff' : '#ea580c';
+        ctx.beginPath();
+        ctx.moveTo(side * 42, -30);
+        ctx.lineTo(side * 138, -96 + pulse);
+        ctx.lineTo(side * 116, 46);
+        ctx.lineTo(side * 48, 56);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+      }
+      ctx.fillStyle = flash ? '#ffffff' : '#1e1b4b';
+      ctx.beginPath();
+      ctx.moveTo(-88, 60);
+      ctx.quadraticCurveTo(-96, -80, 0, -108);
+      ctx.quadraticCurveTo(96, -80, 88, 60);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#facc15';
+      ctx.beginPath();
+      ctx.arc(0, -14, 48, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = bp >= 3 ? '#fef08a' : '#ef4444';
+      for (const side of [-1, 1]) {
+        ctx.beginPath();
+        ctx.ellipse(side * 18, -20, 11, 7, 0, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.fillStyle = '#f97316';
+      ctx.beginPath();
+      ctx.roundRect(-12, 34, 24, 52, 8);
+      ctx.fill();
+      ctx.stroke();
     } else {
       // Astra Sphinx — Majestic Winged Pharaoh-Sphinx with striped nemes headdress, jeweled collar & cosmic third eye
       for (const side of [-1, 1]) {
@@ -8228,11 +9017,152 @@ export class BattleEngine {
         ctx.beginPath();
         ctx.arc(5, -3, 2, 0, Math.PI * 2);
         ctx.fill();
+      } else if (b.kind === 'devil_spider_warn') {
+        // Red crosshair telegraph where Devil's spider head will slam!
+        ctx.strokeStyle = Math.floor(this.elapsed * 20) % 2 === 0 ? '#ef4444' : '#facc15';
+        ctx.lineWidth = 4;
+        ctx.setLineDash([12, 10]);
+        ctx.beginPath();
+        ctx.moveTo(0, -120);
+        ctx.lineTo(0, GROUND_Y - 120);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.beginPath();
+        ctx.arc(0, GROUND_Y - 160, 34 + Math.sin(this.elapsed * 18) * 6, 0, Math.PI * 2);
+        ctx.stroke();
+      } else if (b.kind === 'devil_snake') {
+        // Giant serpentine Devil head sweeping across arena!
+        const r = b.radius;
+        ctx.fillStyle = '#111827';
+        ctx.strokeStyle = INK;
+        ctx.lineWidth = 5;
+        // Trailing snake segments
+        for (let s = 3; s >= 1; s--) {
+          ctx.beginPath();
+          ctx.arc(s * 34, Math.sin(this.elapsed * 10 + s) * 14, r * (0.9 - s * 0.14), 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+        }
+        // Main horned serpent head
+        ctx.fillStyle = '#1f2937';
+        ctx.beginPath();
+        ctx.ellipse(0, 0, r * 1.15, r * 0.88, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        // Horns
+        ctx.fillStyle = '#fef3c7';
+        ctx.beginPath();
+        ctx.moveTo(10, -r * 0.65);
+        ctx.lineTo(34, -r * 1.35);
+        ctx.lineTo(28, -r * 0.5);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+        // Forked red tongue
+        ctx.strokeStyle = '#ef4444';
+        ctx.lineWidth = 5;
+        ctx.beginPath();
+        ctx.moveTo(-r, 4);
+        ctx.lineTo(-r - 28, 4 + Math.sin(this.elapsed * 22) * 8);
+        ctx.stroke();
+        // Glowing yellow eye
+        ctx.fillStyle = '#facc15';
+        ctx.beginPath();
+        ctx.arc(-14, -12, 10, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = INK;
+        ctx.beginPath();
+        ctx.arc(-16, -12, 4, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (b.kind === 'devil_spider') {
+        // Detached Devil spider head with 6 thrashing legs!
+        const r = b.radius;
+        ctx.strokeStyle = '#111827';
+        ctx.lineWidth = 7;
+        for (let side of [-1, 1]) {
+          for (let leg = 0; leg < 3; leg++) {
+            const wave = Math.sin(this.elapsed * 16 + leg * 1.5) * 9;
+            ctx.beginPath();
+            ctx.moveTo(side * r * 0.6, -4 + leg * 8);
+            ctx.lineTo(side * (r + 18), -18 + leg * 16 + wave);
+            ctx.lineTo(side * (r + 28), 20 + leg * 8);
+            ctx.stroke();
+          }
+        }
+        ctx.fillStyle = '#111827';
+        ctx.strokeStyle = INK;
+        ctx.lineWidth = 5;
+        ctx.beginPath();
+        ctx.arc(0, 0, r, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = '#ef4444';
+        for (const side of [-1, 1]) {
+          ctx.beginPath();
+          ctx.arc(side * 12, -8, 8, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(-16, 10, 32, 8);
+      } else if (b.kind === 'devil_candy') {
+        // Cute deadly walking candy companion holding a little rifle!
+        const step = Math.sin(this.elapsed * 14) * 5;
+        // Little legs
+        ctx.strokeStyle = INK;
+        ctx.lineWidth = 5;
+        ctx.beginPath();
+        ctx.moveTo(-8, 16);
+        ctx.lineTo(-10 + step, 28);
+        ctx.moveTo(8, 16);
+        ctx.lineTo(10 - step, 28);
+        ctx.stroke();
+        // Wrapper twists
+        ctx.fillStyle = b.color;
+        ctx.beginPath();
+        ctx.moveTo(-18, 0);
+        ctx.lineTo(-30, -10);
+        ctx.lineTo(-30, 10);
+        ctx.closePath();
+        ctx.moveTo(18, 0);
+        ctx.lineTo(30, -10);
+        ctx.lineTo(30, 10);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+        // Candy body
+        ctx.fillStyle = b.color;
+        ctx.beginPath();
+        ctx.arc(0, -2, 20, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath();
+        ctx.arc(0, -2, 10, 0, Math.PI * 2);
+        ctx.fill();
+        // Eyes
+        ctx.fillStyle = INK;
+        ctx.beginPath();
+        ctx.arc(-6, -6, 3.5, 0, Math.PI * 2);
+        ctx.arc(6, -6, 3.5, 0, Math.PI * 2);
+        ctx.fill();
+        // Little wooden rifle pointing toward nearest player
+        ctx.fillStyle = '#475569';
+        ctx.fillRect(6, 2, 24, 6);
+        ctx.strokeRect(6, 2, 24, 6);
       } else {
         ctx.beginPath();
         ctx.arc(0, 0, b.radius, 0, Math.PI * 2);
         ctx.fill();
         ctx.stroke();
+        if (b.destructible && b.kind === 'homing') {
+          ctx.strokeStyle = '#ffffff';
+          ctx.lineWidth = 2.5;
+          ctx.setLineDash([5, 5]);
+          ctx.beginPath();
+          ctx.arc(0, 0, b.radius + 6, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.setLineDash([]);
+        }
         if (b.parryable) {
           ctx.fillStyle = '#ffffff';
           ctx.beginPath();

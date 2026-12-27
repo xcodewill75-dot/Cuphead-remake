@@ -5,10 +5,11 @@ import { AchievementsModal, SettingsModal } from './components/Modals';
 import { MultiplayerModal } from './components/MultiplayerModal';
 import { OverworldView } from './components/OverworldView';
 import { ShopView } from './components/ShopView';
+import { DevilIntroCutscene, DevilVictoryCutscene, IntroStorybook } from './components/StoryCutscenes';
 import { TitleScreen } from './components/TitleScreen';
 import { ToastBanner } from './components/ToastBanner';
 import { arcadeAudio } from './game/audio';
-import { ACHIEVEMENTS, getCharm, getWeapon } from './game/catalog';
+import { ACHIEVEMENTS, getCharm, getSuperArt, getWeapon } from './game/catalog';
 import { gamepadReader } from './game/gamepad';
 import { mpClient } from './game/mpClient';
 import { NetMapPos, NetRole, NetRoomSnapshot } from './game/netTypes';
@@ -26,11 +27,13 @@ import {
   CharmId,
   Difficulty,
   GameSettings,
+  MausoleumId,
   PlayerInventory,
   SaveData,
   SaveSlotId,
   Screen,
   StageId,
+  SuperArtId,
   WeaponId,
 } from './game/types';
 
@@ -60,6 +63,10 @@ export default function App() {
   const [keyboardActive, setKeyboardActive] = useState(false);
   const [coopActive, setCoopActive] = useState(false);
   const [showMugmanCard, setShowMugmanCard] = useState(false);
+  const [storyOpen, setStoryOpen] = useState(false);
+  const [devilIntroOpen, setDevilIntroOpen] = useState(false);
+  const [devilVictoryOpen, setDevilVictoryOpen] = useState(false);
+  const [pendingDevilDiff, setPendingDevilDiff] = useState<Difficulty>('regular');
 
   // Online WebSocket multiplayer state
   const [mpOpen, setMpOpen] = useState(false);
@@ -294,7 +301,12 @@ export default function App() {
           setSave((prev) => ({
             ...prev,
             currentIsland: msg.island,
-            playerMapPos: msg.island === 2 ? { x: 0.19, y: 0.57 } : { x: 0.80, y: 0.62 },
+            playerMapPos:
+              msg.island === 3
+                ? { x: 0.14, y: 0.50 }
+                : msg.island === 2
+                  ? { x: 0.19, y: 0.57 }
+                  : { x: 0.80, y: 0.62 },
           }));
           break;
         case 'battle:start':
@@ -362,9 +374,14 @@ export default function App() {
     setSave((prev) => ({ ...prev, playerMapPos: pos }));
   }, []);
 
-  const handleSailToIsland = useCallback((island: 1 | 2) => {
+  const handleSailToIsland = useCallback((island: 1 | 2 | 3) => {
     arcadeAudio.click();
-    const pos = island === 2 ? { x: 0.19, y: 0.57 } : { x: 0.80, y: 0.62 };
+    const pos =
+      island === 3
+        ? { x: 0.14, y: 0.50 }
+        : island === 2
+          ? { x: 0.19, y: 0.57 }
+          : { x: 0.80, y: 0.62 };
     setSave((prev) => ({
       ...prev,
       currentIsland: island,
@@ -445,6 +462,14 @@ export default function App() {
     setSave((prev) => ({
       ...prev,
       equippedCharm: prev.equippedCharm === id ? null : id,
+    }));
+  };
+
+  const handleSelectSuper = (id: SuperArtId) => {
+    arcadeAudio.click();
+    setSave((prev) => ({
+      ...prev,
+      equippedSuper: id,
     }));
   };
 
@@ -564,12 +589,57 @@ export default function App() {
           };
         }
 
-        if (raw.stageId === 'run_gun' || raw.stageId === 'run_gun_2') {
+        if (
+          raw.stageId === 'mausoleum_1' ||
+          raw.stageId === 'mausoleum_2' ||
+          raw.stageId === 'mausoleum_3'
+        ) {
           if (!raw.won) {
             return { ...prev, stats: nextStats };
           }
-          const isSecond = raw.stageId === 'run_gun_2';
-          const prevRec = isSecond ? prev.runGun2 : prev.runGun;
+          const num: 1 | 2 | 3 =
+            raw.stageId === 'mausoleum_3' ? 3 : raw.stageId === 'mausoleum_2' ? 2 : 1;
+          const rewardSuper: SuperArtId =
+            num === 1 ? 'super_beam' : num === 2 ? 'super_shield' : 'super_giant';
+          const alreadyCleared = Boolean(prev.mausoleums?.[num]);
+          firstTimeClear = !alreadyCleared;
+          const nextSupers = prev.unlockedSupers?.includes(rewardSuper)
+            ? prev.unlockedSupers
+            : [...(prev.unlockedSupers ?? []), rewardSuper];
+          if (firstTimeClear) {
+            const sa = getSuperArt(rewardSuper);
+            showToast(`Открыта ${sa?.name ?? 'Ульта'}!`, sa?.description ?? 'Используй на 5 карт EX!');
+          }
+          return {
+            ...prev,
+            mausoleums: {
+              ...(prev.mausoleums ?? { 1: false, 2: false, 3: false }),
+              [num]: true,
+            },
+            unlockedSupers: nextSupers,
+            equippedSuper: prev.equippedSuper ?? rewardSuper,
+            stats: nextStats,
+          };
+        }
+
+        if (
+          raw.stageId === 'run_gun' ||
+          raw.stageId === 'run_gun_2' ||
+          raw.stageId === 'run_gun_3' ||
+          raw.stageId === 'run_gun_4'
+        ) {
+          if (!raw.won) {
+            return { ...prev, stats: nextStats };
+          }
+          const key: 'runGun' | 'runGun2' | 'runGun3' | 'runGun4' =
+            raw.stageId === 'run_gun_4'
+              ? 'runGun4'
+              : raw.stageId === 'run_gun_3'
+                ? 'runGun3'
+                : raw.stageId === 'run_gun_2'
+                  ? 'runGun2'
+                  : 'runGun';
+          const prevRec = prev[key];
           const collected = raw.coinsCollected ?? 0;
           const prevCollected = prevRec?.coinsCollected ?? 0;
           actualCoins = Math.max(0, collected - prevCollected);
@@ -585,13 +655,19 @@ export default function App() {
           return {
             ...prev,
             coins: prev.coins + actualCoins,
-            ...(isSecond ? { runGun2: nextRec } : { runGun: nextRec }),
+            [key]: nextRec,
             stats: nextStats,
           };
         }
 
         const bossId = raw.stageId as BossId;
-        const oldRec = prev.bosses[bossId];
+        const oldRec = prev.bosses[bossId] ?? {
+          simple: false,
+          regular: false,
+          expert: false,
+          bestGrade: null,
+          bestTimeSec: null,
+        };
         if (!raw.won) {
           return { ...prev, stats: nextStats };
         }
@@ -614,9 +690,14 @@ export default function App() {
           noDamage: oldRec.noDamage || raw.damageTaken === 0,
         };
 
+        if (bossId === 'the_devil') {
+          window.setTimeout(() => setDevilVictoryOpen(true), 600);
+        }
+
         return {
           ...prev,
           coins: prev.coins + actualCoins,
+          devilDefeated: Boolean(prev.devilDefeated || bossId === 'the_devil'),
           bosses: { ...prev.bosses, [bossId]: updatedRec },
           stats: nextStats,
         };
@@ -637,14 +718,23 @@ export default function App() {
           ? true
           : isTouch;
 
-  const startBoss = (bossId: BossId, difficulty: Difficulty) => {
-    arcadeAudio.click();
+  const launchBossDirect = (bossId: BossId, difficulty: Difficulty) => {
     setBattleStage({ stageId: bossId, difficulty });
     setBattleNonce((n) => n + 1);
     setScreen('battle');
     if (mpClient.role === 'host') {
       mpClient.sendBattleStart(bossId, difficulty);
     }
+  };
+
+  const startBoss = (bossId: BossId, difficulty: Difficulty) => {
+    arcadeAudio.click();
+    if (bossId === 'the_devil') {
+      setPendingDevilDiff(difficulty);
+      setDevilIntroOpen(true);
+      return;
+    }
+    launchBossDirect(bossId, difficulty);
   };
 
   const startTutorial = () => {
@@ -654,9 +744,18 @@ export default function App() {
     setScreen('battle');
   };
 
-  const startRunGun = (stageId: 'run_gun' | 'run_gun_2' = 'run_gun') => {
+  const startRunGun = (
+    stageId: 'run_gun' | 'run_gun_2' | 'run_gun_3' | 'run_gun_4' = 'run_gun'
+  ) => {
     arcadeAudio.click();
     setBattleStage({ stageId, difficulty: 'regular' });
+    setBattleNonce((n) => n + 1);
+    setScreen('battle');
+  };
+
+  const startMausoleum = (id: MausoleumId) => {
+    arcadeAudio.click();
+    setBattleStage({ stageId: id, difficulty: 'regular' });
     setBattleNonce((n) => n + 1);
     setScreen('battle');
   };
@@ -725,8 +824,8 @@ export default function App() {
   const effectiveCoop = coopActive || mpPeerConnected;
   const isSideScroll =
     battleStage.stageId === 'tutorial' ||
-    battleStage.stageId === 'run_gun' ||
-    battleStage.stageId === 'run_gun_2';
+    battleStage.stageId.startsWith('run_gun') ||
+    battleStage.stageId.startsWith('mausoleum_');
   const battleNetRole: 'local' | 'host' | 'guest' =
     mpRoomCode && mpRole && !isSideScroll ? mpRole : 'local';
 
@@ -739,7 +838,11 @@ export default function App() {
             arcadeAudio.click();
             setActiveSlot(slot);
             setSave(data);
-            setScreen('overworld');
+            if (!data.introSeen) {
+              setStoryOpen(true);
+            } else {
+              setScreen('overworld');
+            }
           }}
           onDeleteSlot={(slot) => {
             arcadeAudio.click();
@@ -758,6 +861,11 @@ export default function App() {
             arcadeAudio.click();
             setMpError(null);
             setMpOpen(true);
+          }}
+          onOpenStory={() => {
+            arcadeAudio.unlock();
+            arcadeAudio.storybookPage();
+            setStoryOpen(true);
           }}
           onUnlockAudio={() => arcadeAudio.unlock()}
         />
@@ -789,10 +897,12 @@ export default function App() {
           }}
           onEquipWeapon={handleEquipWeapon}
           onToggleCharm={handleToggleCharm}
+          onSelectSuper={handleSelectSuper}
           onEquipWeaponP2={handleEquipWeaponP2}
           onToggleCharmP2={handleToggleCharmP2}
           onStartTutorial={startTutorial}
           onStartRunGun={startRunGun}
+          onStartMausoleum={startMausoleum}
           onClaimCornCoins={handleClaimCornCoins}
           onStartBoss={startBoss}
           onSailToIsland={handleSailToIsland}
@@ -898,6 +1008,40 @@ export default function App() {
           onJoinRoom={handleJoinRoom}
           onLeaveRoom={handleLeaveRoom}
           onClose={() => setMpOpen(false)}
+        />
+      )}
+
+      {storyOpen && (
+        <IntroStorybook
+          onFinish={() => {
+            setStoryOpen(false);
+            setSave((prev) => ({ ...prev, introSeen: true }));
+            if (screen === 'title') setScreen('overworld');
+          }}
+        />
+      )}
+
+      {devilIntroOpen && (
+        <DevilIntroCutscene
+          onAcceptBadEnding={() => {
+            setDevilIntroOpen(false);
+            showToast('Души забраны Дьяволом...', 'Можно вернуться и выбрать «НЕТ» в любой момент!');
+          }}
+          onRefuseFight={() => {
+            setDevilIntroOpen(false);
+            launchBossDirect('the_devil', pendingDevilDiff);
+          }}
+          onBackToMap={() => setDevilIntroOpen(false)}
+        />
+      )}
+
+      {devilVictoryOpen && (
+        <DevilVictoryCutscene
+          onDone={() => {
+            setDevilVictoryOpen(false);
+            setScreen('overworld');
+            showToast('ПОЗДРАВЛЯЕМ!', 'Игра пройдена! Илья и Алфей победили Дьявола!');
+          }}
         />
       )}
 

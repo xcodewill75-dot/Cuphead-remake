@@ -7,7 +7,7 @@ export interface NetMapPos {
   x: number;
   y: number;
   facing: number;
-  island: 1 | 2;
+  island: 1 | 2 | 3;
 }
 
 export interface NetPlayerInfo {
@@ -29,7 +29,7 @@ export interface NetChatMessage {
 export interface NetRoomSnapshot {
   code: string;
   phase: NetPhase;
-  island: 1 | 2;
+  island: 1 | 2 | 3;
   stageId: StageId | null;
   difficulty: Difficulty;
   battleNonce: number;
@@ -162,14 +162,14 @@ export interface NetBattleSnapshot {
 }
 
 export type ClientToServerMsg =
-  | { type: 'room:create'; name: string; inventory: PlayerInventory; island: 1 | 2; mapPos: { x: number; y: number } }
+  | { type: 'room:create'; name: string; inventory: PlayerInventory; island: 1 | 2 | 3; mapPos: { x: number; y: number } }
   | { type: 'room:join'; code: string; name: string; inventory: PlayerInventory; mapPos: { x: number; y: number } }
   | { type: 'room:rejoin'; code: string; token: string }
   | { type: 'room:leave' }
   | { type: 'chat:send'; text: string }
   | { type: 'inventory:update'; inventory: PlayerInventory }
   | { type: 'map:move'; pos: NetMapPos }
-  | { type: 'map:island'; island: 1 | 2; pos: { x: number; y: number } }
+  | { type: 'map:island'; island: 1 | 2 | 3; pos: { x: number; y: number } }
   | { type: 'battle:start'; stageId: StageId; difficulty: Difficulty }
   | { type: 'battle:input'; input: NetPlayerInput }
   | { type: 'battle:state'; state: NetBattleSnapshot }
@@ -188,7 +188,7 @@ export type ServerToClientMsg =
   | { type: 'peer:joined'; role: NetRole; room: NetRoomSnapshot }
   | { type: 'peer:left'; role: NetRole; room: NetRoomSnapshot }
   | { type: 'map:move'; role: NetRole; pos: NetMapPos }
-  | { type: 'map:island'; island: 1 | 2 }
+  | { type: 'map:island'; island: 1 | 2 | 3 }
   | { type: 'battle:start'; stageId: StageId; difficulty: Difficulty; battleNonce: number }
   | { type: 'battle:input'; input: NetPlayerInput }
   | { type: 'battle:state'; state: NetBattleSnapshot }

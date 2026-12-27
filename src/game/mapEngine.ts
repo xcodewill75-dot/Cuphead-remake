@@ -1,20 +1,40 @@
-import { BOSSES, ISLAND1_BOSS_IDS, MAP_NODES, MAP_SHIPS, getNodeUnlockInfo, isIsland2Unlocked } from './catalog';
-import { BossId, GraphicsQuality, SaveData } from './types';
+import {
+  BOSSES,
+  ISLAND1_BOSS_IDS,
+  ISLAND3_REGULAR_BOSS_IDS,
+  MAP_NODES,
+  MAP_SHIPS,
+  getNodeUnlockInfo,
+  isIsland2Unlocked,
+  isIsland3Unlocked,
+} from './catalog';
+import { BossId, GraphicsQuality, MausoleumId, SaveData } from './types';
 
 export interface MapNode {
-  id: 'tutorial' | 'corn_npc' | 'shop' | 'run_gun' | 'run_gun_2' | 'ship' | BossId;
+  id:
+    | 'tutorial'
+    | 'corn_npc'
+    | 'shop'
+    | 'run_gun'
+    | 'run_gun_2'
+    | 'run_gun_3'
+    | 'run_gun_4'
+    | 'ship'
+    | 'ship_to_3'
+    | MausoleumId
+    | BossId;
   x: number; // normalized 0..1
   y: number;
   label: string;
   sublabel: string;
-  kind: 'tutorial' | 'npc' | 'shop' | 'run_gun' | 'boss' | 'ship';
+  kind: 'tutorial' | 'npc' | 'shop' | 'run_gun' | 'mausoleum' | 'boss' | 'ship';
   color: string;
   cleared?: boolean;
   pacifist?: boolean;
   regularCleared?: boolean;
   expertCleared?: boolean;
   portrait?: string;
-  targetIsland?: 1 | 2;
+  targetIsland?: 1 | 2 | 3;
   locked?: boolean;
   lockReason?: string;
   isFinal?: boolean;
@@ -43,8 +63,8 @@ export class OverworldEngine {
   private activeNodeId: MapNode['id'] | null = null;
   private onNodeChange: (node: MapNode | null) => void;
   private onPosSave: (pos: { x: number; y: number }) => void;
-  private onLivePos?: (pos: { x: number; y: number; facing: number; island: 1 | 2 }) => void;
-  private remotePlayer: { x: number; y: number; facing: number; island: 1 | 2; role: 'host' | 'guest' } | null = null;
+  private onLivePos?: (pos: { x: number; y: number; facing: number; island: 1 | 2 | 3 }) => void;
+  private remotePlayer: { x: number; y: number; facing: number; island: 1 | 2 | 3; role: 'host' | 'guest' } | null = null;
   private livePosTimer = 0;
   private posDirty = false;
   private posSaveTimer = 0;
@@ -54,7 +74,7 @@ export class OverworldEngine {
     save: SaveData,
     onNodeChange: (node: MapNode | null) => void,
     onPosSave: (pos: { x: number; y: number }) => void,
-    onLivePos?: (pos: { x: number; y: number; facing: number; island: 1 | 2 }) => void
+    onLivePos?: (pos: { x: number; y: number; facing: number; island: 1 | 2 | 3 }) => void
   ) {
     this.canvas = canvas;
     const ctx = canvas.getContext('2d');
@@ -101,7 +121,7 @@ export class OverworldEngine {
   }
 
   public setRemotePlayer(
-    remote: { x: number; y: number; facing: number; island: 1 | 2; role: 'host' | 'guest' } | null
+    remote: { x: number; y: number; facing: number; island: 1 | 2 | 3; role: 'host' | 'guest' } | null
   ): void {
     this.remotePlayer = remote;
   }
@@ -224,12 +244,82 @@ export class OverworldEngine {
           pacifist: this.save.runGun2?.pacifist,
           locked: !rg2Lock.unlocked,
           lockReason: rg2Lock.reason,
+        },
+        {
+          id: 'mausoleum_1',
+          x: MAP_NODES.mausoleum1.x,
+          y: MAP_NODES.mausoleum1.y,
+          label: 'Мавзолей I',
+          sublabel: this.save.mausoleums?.[1]
+            ? 'Ульта I: Луч открыт ✓'
+            : 'Парируй призраков → Ульта I',
+          kind: 'mausoleum',
+          color: this.save.mausoleums?.[1] ? '#06b6d4' : '#7c3aed',
+          cleared: Boolean(this.save.mausoleums?.[1]),
+        }
+      );
+    } else if (island === 2) {
+      nodes.push({
+        id: 'mausoleum_2',
+        x: MAP_NODES.mausoleum2.x,
+        y: MAP_NODES.mausoleum2.y,
+        label: 'Мавзолей II',
+        sublabel: this.save.mausoleums?.[2]
+          ? 'Ульта II: Щит открыт ✓'
+          : 'Парируй призраков → Ульта II',
+        kind: 'mausoleum',
+        color: this.save.mausoleums?.[2] ? '#facc15' : '#9333ea',
+        cleared: Boolean(this.save.mausoleums?.[2]),
+      });
+    } else if (island === 3) {
+      nodes.push(
+        {
+          id: 'run_gun_3',
+          x: MAP_NODES.runGun3.x,
+          y: MAP_NODES.runGun3.y,
+          label: 'Run & Gun 3',
+          sublabel: this.save.runGun3?.pacifist
+            ? 'Пацифист: P ✓'
+            : this.save.runGun3?.cleared
+              ? 'Токсичный порт · ✓'
+              : 'Токсичный порт · 5 монет',
+          kind: 'run_gun',
+          color: '#10b981',
+          cleared: this.save.runGun3?.cleared,
+          pacifist: this.save.runGun3?.pacifist,
+        },
+        {
+          id: 'run_gun_4',
+          x: MAP_NODES.runGun4.x,
+          y: MAP_NODES.runGun4.y,
+          label: 'Run & Gun 4',
+          sublabel: this.save.runGun4?.pacifist
+            ? 'Пацифист: P ✓'
+            : this.save.runGun4?.cleared
+              ? 'Угольный завод · ✓'
+              : 'Угольный завод · 5 монет',
+          kind: 'run_gun',
+          color: '#f97316',
+          cleared: this.save.runGun4?.cleared,
+          pacifist: this.save.runGun4?.pacifist,
+        },
+        {
+          id: 'mausoleum_3',
+          x: MAP_NODES.mausoleum3.x,
+          y: MAP_NODES.mausoleum3.y,
+          label: 'Мавзолей III',
+          sublabel: this.save.mausoleums?.[3]
+            ? 'Ульта III: Гигант открыт ✓'
+            : 'Парируй призраков → Ульта III',
+          kind: 'mausoleum',
+          color: this.save.mausoleums?.[3] ? '#a855f7' : '#be123c',
+          cleared: Boolean(this.save.mausoleums?.[3]),
         }
       );
     }
 
     for (const b of BOSSES.filter((boss) => boss.island === island)) {
-      const rec = this.save.bosses[b.id];
+      const rec = this.save.bosses[b.id] ?? { simple: false, regular: false, expert: false, bestGrade: null, bestTimeSec: null };
       const lockInfo = getNodeUnlockInfo(this.save, b.id);
       nodes.push({
         id: b.id,
@@ -267,16 +357,47 @@ export class OverworldEngine {
         locked: !unlocked,
         lockReason: 'Пройди всех 4 боссов 1 острова на Regular или выше!',
       });
+    } else if (island === 2) {
+      const island3Open = isIsland3Unlocked(this.save);
+      nodes.push(
+        {
+          id: 'ship',
+          x: MAP_SHIPS.toIsland1.x,
+          y: MAP_SHIPS.toIsland1.y,
+          label: 'Корабль → Остров 1',
+          sublabel: 'Вернуться на 1 остров',
+          kind: 'ship',
+          color: '#38bdf8',
+          targetIsland: 1,
+          locked: false,
+        },
+        {
+          id: 'ship_to_3',
+          x: MAP_SHIPS.toIsland3.x,
+          y: MAP_SHIPS.toIsland3.y,
+          label: island3Open ? 'Корабль → Остров 3' : 'Остров 3 (Дракон)',
+          sublabel: island3Open ? 'К Дьяволу и боссам 3 острова!' : 'Победи Металлического Дракона',
+          kind: 'ship',
+          color: island3Open ? '#ef4444' : '#64748b',
+          targetIsland: 3,
+          locked: !island3Open,
+          lockReason: 'Сначала победи Металлического Дракона на 2 острове!',
+        }
+      );
     } else {
+      const i3Count = ISLAND3_REGULAR_BOSS_IDS.filter(
+        (id) => this.save.bosses[id]?.simple || this.save.bosses[id]?.regular || this.save.bosses[id]?.expert
+      ).length;
+      void i3Count;
       nodes.push({
         id: 'ship',
-        x: MAP_SHIPS.toIsland1.x,
-        y: MAP_SHIPS.toIsland1.y,
-        label: 'Корабль → Остров 1',
-        sublabel: 'Вернуться на 1 остров',
+        x: MAP_SHIPS.fromIsland3To2.x,
+        y: MAP_SHIPS.fromIsland3To2.y,
+        label: 'Корабль → Остров 2',
+        sublabel: 'Вернуться на 2 остров',
         kind: 'ship',
         color: '#38bdf8',
-        targetIsland: 1,
+        targetIsland: 2,
         locked: false,
       });
     }
@@ -391,10 +512,14 @@ export class OverworldEngine {
     const cw = this.canvas.width;
     const ch = this.canvas.height;
     const isIsland2 = this.save.currentIsland === 2;
+    const isIsland3 = this.save.currentIsland === 3;
 
-    // Distinct Ocean Palette for Island 1 vs Island 2
+    // Distinct Ocean Palette for Island 1, Island 2 & Island 3 (Hell/Casino)
     const seaGrad = ctx.createLinearGradient(0, 0, 0, ch);
-    if (isIsland2) {
+    if (isIsland3) {
+      seaGrad.addColorStop(0, '#450a0a');
+      seaGrad.addColorStop(1, '#18181b');
+    } else if (isIsland2) {
       seaGrad.addColorStop(0, '#1e1b4b');
       seaGrad.addColorStop(1, '#0c4a6e');
     } else {
@@ -407,7 +532,11 @@ export class OverworldEngine {
     const { scale, ox, oy } = this.getCameraTransform(cw, ch);
 
     // Animated ocean ripples across the full screen (edge-to-edge on phone & PC)
-    ctx.strokeStyle = isIsland2 ? 'rgba(56, 189, 248, 0.24)' : 'rgba(255,255,255,0.26)';
+    ctx.strokeStyle = isIsland3
+      ? 'rgba(251, 146, 60, 0.28)'
+      : isIsland2
+        ? 'rgba(56, 189, 248, 0.24)'
+        : 'rgba(255,255,255,0.26)';
     ctx.lineWidth = Math.max(2.5, 3.8 * scale);
     ctx.lineCap = 'round';
     const rippleCount = 14;
@@ -472,7 +601,7 @@ export class OverworldEngine {
     ctx.fill();
 
     // Shore border
-    ctx.fillStyle = isIsland2 ? '#475569' : '#fde68a';
+    ctx.fillStyle = isIsland3 ? '#292524' : isIsland2 ? '#475569' : '#fde68a';
     ctx.strokeStyle = INK;
     ctx.lineWidth = 7;
     ctx.beginPath();
@@ -481,14 +610,18 @@ export class OverworldEngine {
     ctx.stroke();
 
     // Subtle cove contour lines along beach rim
-    ctx.strokeStyle = isIsland2 ? 'rgba(148, 163, 184, 0.24)' : 'rgba(217, 119, 6, 0.24)';
+    ctx.strokeStyle = isIsland3
+      ? 'rgba(249, 115, 22, 0.28)'
+      : isIsland2
+        ? 'rgba(148, 163, 184, 0.24)'
+        : 'rgba(217, 119, 6, 0.24)';
     ctx.lineWidth = 3.5;
     ctx.beginPath();
     ctx.ellipse(WORLD_W * 0.49, WORLD_H * 0.495, 785, 372, 0, 0, Math.PI * 2);
     ctx.stroke();
 
     // Main island terrace
-    ctx.fillStyle = isIsland2 ? '#334155' : '#4ade80';
+    ctx.fillStyle = isIsland3 ? '#3b1518' : isIsland2 ? '#334155' : '#4ade80';
     ctx.strokeStyle = INK;
     ctx.lineWidth = 7;
     ctx.beginPath();
@@ -496,7 +629,30 @@ export class OverworldEngine {
     ctx.fill();
     ctx.stroke();
 
-    if (isIsland2) {
+    if (isIsland3) {
+      // Devil's Infernal Casino & Obsidian Island 3 biomes
+      ctx.fillStyle = '#1e293b';
+      ctx.beginPath();
+      ctx.ellipse(0.28 * WORLD_W, 0.34 * WORLD_H, 165, 92, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#78350f';
+      ctx.beginPath();
+      ctx.ellipse(0.46 * WORLD_W, 0.26 * WORLD_H, 152, 76, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#831843';
+      ctx.beginPath();
+      ctx.ellipse(0.32 * WORLD_W, 0.68 * WORLD_H, 155, 76, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#7c2d12';
+      ctx.beginPath();
+      ctx.ellipse(0.62 * WORLD_W, 0.64 * WORLD_H, 150, 74, 0, 0, Math.PI * 2);
+      ctx.fill();
+      // Devil's golden Casino glow patch
+      ctx.fillStyle = 'rgba(250, 204, 21, 0.22)';
+      ctx.beginPath();
+      ctx.ellipse(0.75 * WORLD_W, 0.41 * WORLD_H, 155, 110, 0, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (isIsland2) {
       // Dramatic Island 2 biome patches: Carnival / Magma / Sky / Citadel / Veggie Farm
       ctx.fillStyle = '#581c87';
       ctx.beginPath();
@@ -562,32 +718,48 @@ export class OverworldEngine {
     // Connecting roads keyed by node id (color dims if destination node is locked!)
     const nodes = this.getNodes();
     const byId = new Map(nodes.map((n) => [n.id, n]));
-    const roadPairs: Array<[MapNode['id'], MapNode['id']]> = isIsland2
+    const roadPairs: Array<[MapNode['id'], MapNode['id']]> = isIsland3
       ? [
-          ['ship', 'neon_clown'],
-          ['ship', 'veggie_gang'],
-          ['neon_clown', 'magma_golem'],
-          ['veggie_gang', 'vortex_bird'],
-          ['neon_clown', 'vortex_bird'],
-          ['magma_golem', 'cyber_queen'],
-          ['vortex_bird', 'cyber_queen'],
-          ['cyber_queen', 'metal_dragon'],
+          ['ship', 'ghost_conductor'],
+          ['ship', 'candy_baron'],
+          ['ghost_conductor', 'clockwork_reaper'],
+          ['ghost_conductor', 'run_gun_3'],
+          ['candy_baron', 'ember_pharaoh'],
+          ['ember_pharaoh', 'run_gun_4'],
+          ['clockwork_reaper', 'mausoleum_3'],
+          ['clockwork_reaper', 'the_devil'],
+          ['ember_pharaoh', 'the_devil'],
+          ['mausoleum_3', 'the_devil'],
         ]
-      : [
-          ['tutorial', 'corn_npc'],
-          ['corn_npc', 'shop'],
-          ['tutorial', 'run_gun'],
-          ['corn_npc', 'volt_diva'],
-          ['shop', 'volt_diva'],
-          ['volt_diva', 'chrono_titan'],
-          ['volt_diva', 'run_gun_2'],
-          ['volt_diva', 'sky_baron'],
-          ['run_gun', 'sky_baron'],
-          ['chrono_titan', 'nitro_kraken'],
-          ['sky_baron', 'nitro_kraken'],
-          ['nitro_kraken', 'astra_sphinx'],
-          ['astra_sphinx', 'ship'],
-        ];
+      : isIsland2
+        ? [
+            ['ship', 'neon_clown'],
+            ['ship', 'veggie_gang'],
+            ['neon_clown', 'magma_golem'],
+            ['veggie_gang', 'vortex_bird'],
+            ['neon_clown', 'vortex_bird'],
+            ['magma_golem', 'mausoleum_2'],
+            ['magma_golem', 'cyber_queen'],
+            ['vortex_bird', 'cyber_queen'],
+            ['cyber_queen', 'metal_dragon'],
+            ['metal_dragon', 'ship_to_3'],
+          ]
+        : [
+            ['tutorial', 'corn_npc'],
+            ['corn_npc', 'shop'],
+            ['tutorial', 'run_gun'],
+            ['corn_npc', 'volt_diva'],
+            ['shop', 'volt_diva'],
+            ['volt_diva', 'chrono_titan'],
+            ['volt_diva', 'run_gun_2'],
+            ['volt_diva', 'sky_baron'],
+            ['run_gun', 'sky_baron'],
+            ['chrono_titan', 'mausoleum_1'],
+            ['chrono_titan', 'nitro_kraken'],
+            ['sky_baron', 'nitro_kraken'],
+            ['nitro_kraken', 'astra_sphinx'],
+            ['astra_sphinx', 'ship'],
+          ];
     ctx.lineWidth = 24;
     ctx.lineCap = 'round';
     ctx.setLineDash([22, 18]);
@@ -598,9 +770,11 @@ export class OverworldEngine {
       const roadLocked = Boolean(a.locked || b.locked);
       ctx.strokeStyle = roadLocked
         ? 'rgba(100, 116, 139, 0.45)'
-        : isIsland2
-          ? '#94a3b8'
-          : '#ffffff';
+        : isIsland3
+          ? '#facc15'
+          : isIsland2
+            ? '#94a3b8'
+            : '#ffffff';
       ctx.beginPath();
       ctx.moveTo(a.x * WORLD_W, a.y * WORLD_H);
       ctx.lineTo(b.x * WORLD_W, b.y * WORLD_H);
@@ -609,7 +783,7 @@ export class OverworldEngine {
     ctx.setLineDash([]);
 
     // Stylized props around island
-    if (!isIsland2) {
+    if (!isIsland2 && !isIsland3) {
       const trees = [
         [240, 320],
         [630, 860],
@@ -749,7 +923,11 @@ export class OverworldEngine {
         ctx.font = '800 22px "Unbounded", sans-serif';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
-        ctx.fillText(n.kind === 'shop' ? '₽' : n.kind === 'run_gun' ? '»' : '★', 0, 2);
+        ctx.fillText(
+          n.kind === 'shop' ? '₽' : n.kind === 'run_gun' ? '»' : n.kind === 'mausoleum' ? '⚱' : '★',
+          0,
+          2
+        );
       }
 
       if (n.locked) {

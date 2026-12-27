@@ -23,7 +23,7 @@ import { gamepadReader } from '../game/gamepad';
 import { MapNode, OverworldEngine } from '../game/mapEngine';
 import { NetMapPos, NetRole } from '../game/netTypes';
 import { isExpertUnlocked } from '../game/storage';
-import { BossId, CharmId, Difficulty, SaveData, WeaponId } from '../game/types';
+import { BossId, CharmId, Difficulty, MausoleumId, SaveData, SuperArtId, WeaponId } from '../game/types';
 import { EquipModal } from './Modals';
 import { MultiplayerChat } from './MultiplayerChat';
 import { TouchControls } from './TouchControls';
@@ -44,13 +44,15 @@ interface OverworldViewProps {
   onOpenShop: () => void;
   onEquipWeapon: (id: WeaponId, slot: 'primary' | 'secondary') => void;
   onToggleCharm: (id: CharmId) => void;
+  onSelectSuper?: (id: SuperArtId) => void;
   onEquipWeaponP2?: (id: WeaponId, slot: 'primary' | 'secondary') => void;
   onToggleCharmP2?: (id: CharmId) => void;
   onStartTutorial: () => void;
-  onStartRunGun: (stageId: 'run_gun' | 'run_gun_2') => void;
+  onStartRunGun: (stageId: 'run_gun' | 'run_gun_2' | 'run_gun_3' | 'run_gun_4') => void;
+  onStartMausoleum: (id: MausoleumId) => void;
   onClaimCornCoins: () => void;
   onStartBoss: (bossId: BossId, difficulty: Difficulty) => void;
-  onSailToIsland: (island: 1 | 2) => void;
+  onSailToIsland: (island: 1 | 2 | 3) => void;
   onOpenAchievements: () => void;
   onOpenSettings: () => void;
   onGoTitle: () => void;
@@ -72,10 +74,12 @@ export const OverworldView: React.FC<OverworldViewProps> = ({
   onOpenShop,
   onEquipWeapon,
   onToggleCharm,
+  onSelectSuper,
   onEquipWeaponP2,
   onToggleCharmP2,
   onStartTutorial,
   onStartRunGun,
+  onStartMausoleum,
   onClaimCornCoins,
   onStartBoss,
   onSailToIsland,
@@ -95,7 +99,7 @@ export const OverworldView: React.FC<OverworldViewProps> = ({
   const [difficulty, setDifficulty] = useState<Difficulty>('regular');
   const [equipOpen, setEquipOpen] = useState(false);
   const [cornOpen, setCornOpen] = useState(false);
-  const [sailingTo, setSailingTo] = useState<1 | 2 | null>(null);
+  const [sailingTo, setSailingTo] = useState<1 | 2 | 3 | null>(null);
   const [lockNotice, setLockNotice] = useState<string | null>(null);
 
   useEffect(() => {
@@ -185,12 +189,18 @@ export const OverworldView: React.FC<OverworldViewProps> = ({
     } else if (node.kind === 'npc') {
       setCornOpen(true);
     } else if (node.kind === 'run_gun') {
-      onStartRunGun(node.id === 'run_gun_2' ? 'run_gun_2' : 'run_gun');
+      const rgId =
+        node.id === 'run_gun_4' || node.id === 'run_gun_3' || node.id === 'run_gun_2'
+          ? node.id
+          : 'run_gun';
+      onStartRunGun(rgId);
+    } else if (node.kind === 'mausoleum') {
+      onStartMausoleum(node.id as MausoleumId);
     } else if (node.kind === 'shop') {
       onOpenShop();
     } else if (node.kind === 'ship') {
       if (node.locked) {
-        setLockNotice('Пройди всех 4 боссов 1 острова на Regular или выше!');
+        setLockNotice(node.lockReason ?? 'Корабль пока закрыт!');
         window.setTimeout(() => setLockNotice(null), 2800);
         return;
       }
@@ -308,7 +318,11 @@ export const OverworldView: React.FC<OverworldViewProps> = ({
   const totalIslandBosses = islandBosses.length;
 
   return (
-    <div className={`relative h-[100dvh] w-full overflow-hidden ${save.currentIsland === 2 ? 'bg-indigo-950' : 'bg-sky-400'}`}>
+    <div
+      className={`relative h-[100dvh] w-full overflow-hidden ${
+        save.currentIsland === 3 ? 'bg-rose-950' : save.currentIsland === 2 ? 'bg-indigo-950' : 'bg-sky-400'
+      }`}
+    >
       <canvas
         ref={canvasRef}
         onPointerDown={handleCanvasPointer}
@@ -501,9 +515,11 @@ export const OverworldView: React.FC<OverworldViewProps> = ({
                   : nearbyNode.kind === 'npc'
                     ? `Поговорить: ${nearbyNode.label}`
                     : nearbyNode.kind === 'ship'
-                      ? nearbyNode.targetIsland === 2
-                        ? 'Отплыть на 2 остров'
-                        : 'Вернуться на 1 остров'
+                      ? nearbyNode.targetIsland === 3
+                        ? 'Отплыть на 3 остров'
+                        : nearbyNode.targetIsland === 2
+                          ? 'Отплыть на 2 остров'
+                          : 'Вернуться на 1 остров'
                       : nearbyNode.label}
             </span>
           </button>
@@ -652,6 +668,7 @@ export const OverworldView: React.FC<OverworldViewProps> = ({
           coopActive={coopActive}
           onEquipWeapon={onEquipWeapon}
           onToggleCharm={onToggleCharm}
+          onSelectSuper={onSelectSuper}
           onEquipWeaponP2={onEquipWeaponP2}
           onToggleCharmP2={onToggleCharmP2}
           onClose={() => setEquipOpen(false)}
@@ -732,7 +749,11 @@ export const OverworldView: React.FC<OverworldViewProps> = ({
         <div className="fixed inset-0 z-50 flex flex-col items-center justify-center gap-3 bg-[#0e1525]/95 text-white backdrop-blur-sm animate-pop-in">
           <Anchor className="h-12 w-12 text-amber-400 animate-bounce" />
           <p className="font-display text-2xl font-black tracking-tight">
-            {sailingTo === 2 ? 'Плывём на 2 остров…' : 'Возвращаемся на 1 остров…'}
+            {sailingTo === 3
+              ? 'Плывём на 3 остров — к Дьяволу…'
+              : sailingTo === 2
+                ? 'Плывём на 2 остров…'
+                : 'Возвращаемся на 1 остров…'}
           </p>
         </div>
       )}

@@ -13,11 +13,27 @@ export type BossId =
   | 'vortex_bird'
   | 'cyber_queen'
   | 'metal_dragon'
-  | 'veggie_gang';
+  | 'veggie_gang'
+  | 'ghost_conductor'
+  | 'clockwork_reaper'
+  | 'candy_baron'
+  | 'ember_pharaoh'
+  | 'the_devil';
 
 export type SaveSlotId = 'A' | 'B' | 'K';
 
-export type StageId = 'tutorial' | 'run_gun' | 'run_gun_2' | BossId;
+export type MausoleumId = 'mausoleum_1' | 'mausoleum_2' | 'mausoleum_3';
+
+export type SuperArtId = 'super_beam' | 'super_shield' | 'super_giant';
+
+export type StageId =
+  | 'tutorial'
+  | 'run_gun'
+  | 'run_gun_2'
+  | 'run_gun_3'
+  | 'run_gun_4'
+  | MausoleumId
+  | BossId;
 
 export type WeaponId =
   | 'peashooter'
@@ -62,10 +78,21 @@ export interface CharmDef {
   accent: string;
 }
 
+export interface SuperArtDef {
+  id: SuperArtId;
+  name: string;
+  shortTag: string;
+  description: string;
+  color: string;
+  accent: string;
+  mausoleumNum: 1 | 2 | 3;
+}
+
 export interface BossDef {
   id: BossId;
-  island: 1 | 2;
+  island: 1 | 2 | 3;
   isFinal?: boolean;
+  isDevil?: boolean;
   isPlane?: boolean;
   name: string;
   arenaName: string;
@@ -100,7 +127,9 @@ export interface AchievementDef {
     | 'weapons'
     | 'shop_spend'
     | 'island2_unlock'
-    | 'metal_dragon';
+    | 'metal_dragon'
+    | 'mausoleum_any'
+    | 'devil_defeated';
 }
 
 export interface BossRecord {
@@ -161,10 +190,17 @@ export interface SaveData {
   bosses: Record<BossId, BossRecord>;
   runGun: RunGunRecord;
   runGun2?: RunGunRecord;
+  runGun3?: RunGunRecord;
+  runGun4?: RunGunRecord;
+  mausoleums?: { 1: boolean; 2: boolean; 3: boolean };
+  unlockedSupers?: SuperArtId[];
+  equippedSuper?: SuperArtId | null;
+  introSeen?: boolean;
+  devilDefeated?: boolean;
   achievements: string[];
   stats: SaveStats;
   settings: GameSettings;
-  currentIsland: 1 | 2;
+  currentIsland: 1 | 2 | 3;
   playerMapPos: { x: number; y: number };
   updatedAt: number;
 }

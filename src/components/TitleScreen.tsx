@@ -10,6 +10,7 @@ interface TitleScreenProps {
   onDeleteSlot: (slot: SaveSlotId) => void;
   onOpenSettings: () => void;
   onOpenMultiplayer?: () => void;
+  onOpenStory?: () => void;
   onUnlockAudio: () => void;
 }
 
@@ -20,6 +21,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
   onDeleteSlot,
   onOpenSettings,
   onOpenMultiplayer,
+  onOpenStory,
   onUnlockAudio,
 }) => {
   const [stage, setStage] = useState<MenuStage>('intro');
@@ -610,6 +612,16 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
               </button>
             )}
 
+            {onOpenStory && (
+              <button
+                type="button"
+                onClick={onOpenStory}
+                className="w-full rounded-lg py-2 text-center font-display text-lg sm:text-xl font-extrabold tracking-wide text-amber-300 transition hover:scale-105 hover:text-amber-200"
+              >
+                История
+              </button>
+            )}
+
             <button
               type="button"
               onMouseEnter={() => setMenuIndex(1)}
@@ -706,7 +718,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                         {slot.pct}%
                       </div>
                       <div className="text-[10px] font-semibold uppercase tracking-wide text-white/45">
-                        из 200%
+                        из 300%
                       </div>
                     </div>
                   </button>

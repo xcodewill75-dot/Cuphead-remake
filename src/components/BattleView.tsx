@@ -14,6 +14,7 @@ import {
 import { arcadeAudio } from '../game/audio';
 import { AICompanionController, AiControllerStatus } from '../game/aiCompanionController';
 import { BattleEngine } from '../game/battleEngine';
+import { MausoleumEngine } from '../game/mausoleumEngine';
 import { RunGunEngine } from '../game/runGunEngine';
 import { gamepadReader } from '../game/gamepad';
 import { mpClient } from '../game/mpClient';
@@ -24,6 +25,7 @@ import {
   Difficulty,
   Grade,
   InputState,
+  MausoleumId,
   PlayerInventory,
   SaveData,
   StageId,
@@ -78,7 +80,7 @@ export const BattleView: React.FC<BattleViewProps> = ({
   onOpenSettings,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const engineRef = useRef<BattleEngine | RunGunEngine | null>(null);
+  const engineRef = useRef<BattleEngine | RunGunEngine | MausoleumEngine | null>(null);
   const aiControllerRef = useRef<AICompanionController | null>(null);
   const [aiStatus, setAiStatus] = useState<AiControllerStatus | null>(null);
   const [paused, setPaused] = useState(false);
@@ -241,25 +243,45 @@ export const BattleView: React.FC<BattleViewProps> = ({
         setResult(enriched);
       },
     };
+    const useMausoleumEngine =
+      stageId === 'mausoleum_1' || stageId === 'mausoleum_2' || stageId === 'mausoleum_3';
     const useSideScrollEngine =
-      stageId === 'tutorial' || stageId === 'run_gun' || stageId === 'run_gun_2';
-    const engine: BattleEngine | RunGunEngine = useSideScrollEngine
-      ? new RunGunEngine(canvas, engineOpts)
-      : new BattleEngine(canvas, {
-            ...engineOpts,
-            coopActive: netRoleRef.current !== 'local' || coopActiveRef.current,
-            aiCompanionActive: Boolean(aiCompanionEnabled && netRoleRef.current === 'local' && !coopActiveRef.current),
-            p2Inventory: p2OverrideRef.current ?? saveRef.current.p2,
-            netRole: netRoleRef.current,
-            onNetSnapshot:
-              netRoleRef.current === 'host'
-                ? (snap) => mpClient.sendBattleState(snap)
-                : undefined,
-            onNetFinish:
-              netRoleRef.current === 'host'
-                ? (res) => mpClient.sendBattleFinish(res)
-                : undefined,
-          });
+      stageId === 'tutorial' ||
+      stageId === 'run_gun' ||
+      stageId === 'run_gun_2' ||
+      stageId === 'run_gun_3' ||
+      stageId === 'run_gun_4';
+    const engine: BattleEngine | RunGunEngine | MausoleumEngine = useMausoleumEngine
+      ? new MausoleumEngine(canvas, {
+          stageId: stageId as MausoleumId,
+          primaryWeapon: save.equippedPrimary,
+          secondaryWeapon: save.equippedSecondary,
+          equippedCharm: save.equippedCharm,
+          graphics: save.settings.graphics,
+          onHudUpdate: (snap: BattleHudSnapshot) => setHud(snap),
+          onFinish: (rawRes: BattleResult) => {
+            const enriched = onFinish(rawRes);
+            setResult(enriched);
+          },
+        })
+      : useSideScrollEngine
+        ? new RunGunEngine(canvas, engineOpts)
+        : new BattleEngine(canvas, {
+              ...engineOpts,
+              equippedSuper: saveRef.current.equippedSuper ?? null,
+              coopActive: netRoleRef.current !== 'local' || coopActiveRef.current,
+              aiCompanionActive: Boolean(aiCompanionEnabled && netRoleRef.current === 'local' && !coopActiveRef.current),
+              p2Inventory: p2OverrideRef.current ?? saveRef.current.p2,
+              netRole: netRoleRef.current,
+              onNetSnapshot:
+                netRoleRef.current === 'host'
+                  ? (snap) => mpClient.sendBattleState(snap)
+                  : undefined,
+              onNetFinish:
+                netRoleRef.current === 'host'
+                  ? (res) => mpClient.sendBattleFinish(res)
+                  : undefined,
+            });
     engineRef.current = engine;
     engine.start();
 
@@ -457,8 +479,11 @@ export const BattleView: React.FC<BattleViewProps> = ({
   }, [stageId, difficulty]);
 
   useEffect(() => {
-    engineRef.current?.setGraphics(save.settings.graphics);
-    engineRef.current?.setAutoFire(save.settings.autoFire);
+    const eng = engineRef.current;
+    if (eng && !(eng instanceof MausoleumEngine)) {
+      eng.setGraphics(save.settings.graphics);
+      eng.setAutoFire(save.settings.autoFire);
+    }
   }, [save.settings.graphics, save.settings.autoFire]);
 
   // Spawn Mugman immediately if Player 2 joins mid-battle
@@ -651,12 +676,22 @@ export const BattleView: React.FC<BattleViewProps> = ({
                 {hud.tutorialText ?? 'Двигайся влево или вправо'}
               </div>
             </div>
-          ) : stageId === 'run_gun' || stageId === 'run_gun_2' ? (
+          ) : stageId === 'run_gun' ||
+            stageId === 'run_gun_2' ||
+            stageId === 'run_gun_3' ||
+            stageId === 'run_gun_4' ? (
             <div className="space-y-1.5">
               <div className="ink-panel-sm mx-auto w-full rounded-xl bg-white/95 px-3 py-1.5">
                 <div className="mb-1 flex items-center justify-between text-xs font-extrabold text-[#0e1117]">
                   <span className="truncate">
-                    {stageId === 'run_gun_2' ? 'Run & Gun 2' : 'Run & Gun 1'} · Монет: {hud.runGunCoins ?? 0}/5
+                    {stageId === 'run_gun_4'
+                      ? 'Run & Gun 4'
+                      : stageId === 'run_gun_3'
+                        ? 'Run & Gun 3'
+                        : stageId === 'run_gun_2'
+                          ? 'Run & Gun 2'
+                          : 'Run & Gun 1'}{' '}
+                    · Монет: {hud.runGunCoins ?? 0}/5
                   </span>
                   <span
                     className={`font-mono-num text-[11px] whitespace-nowrap ${
@@ -775,9 +810,9 @@ export const BattleView: React.FC<BattleViewProps> = ({
           {onToggleAiCompanion &&
             netRole === 'local' &&
             !coopActive &&
+            !stageId.startsWith('mausoleum_') &&
             stageId !== 'tutorial' &&
-            stageId !== 'run_gun' &&
-            stageId !== 'run_gun_2' && (
+            !stageId.startsWith('run_gun') && (
               <button
                 type="button"
                 onClick={onToggleAiCompanion}
@@ -903,9 +938,9 @@ export const BattleView: React.FC<BattleViewProps> = ({
               {onToggleAiCompanion &&
                 netRole === 'local' &&
                 !coopActive &&
+                !stageId.startsWith('mausoleum_') &&
                 stageId !== 'tutorial' &&
-                stageId !== 'run_gun' &&
-                stageId !== 'run_gun_2' && (
+                !stageId.startsWith('run_gun') && (
                   <button
                     type="button"
                     onClick={onToggleAiCompanion}
@@ -1034,19 +1069,23 @@ export const BattleView: React.FC<BattleViewProps> = ({
                   </div>
                 ) : (
                   <div className="animate-stat-reveal text-xs font-semibold text-slate-500" style={{ animationDelay: '480ms' }}>
-                    {stageId === 'run_gun' || stageId === 'run_gun_2'
-                      ? 'Все монеты уже собраны'
-                      : stageId === 'tutorial'
-                        ? 'Награда за обучение уже получена'
-                        : 'Монеты даются только за первую победу на Expert (+2)'}
+                    {stageId.startsWith('mausoleum_')
+                      ? 'Супер-приём (Ульта) разблокирован! Выбери его в экипировке.'
+                      : stageId.startsWith('run_gun')
+                        ? 'Все монеты уже собраны'
+                        : stageId === 'tutorial'
+                          ? 'Награда за обучение уже получена'
+                          : 'Монеты даются только за первую победу на Expert (+2)'}
                   </div>
                 )}
               </div>
             ) : (
               <div className="animate-stat-reveal text-xs sm:text-sm font-semibold text-slate-600" style={{ animationDelay: '240ms' }}>
-                {stageId === 'run_gun' || stageId === 'run_gun_2'
-                  ? `Пройдено ${100 - result.bossHpPercentLeft}% дистанции`
-                  : <>У босса осталось <span className="font-mono-num font-extrabold">{result.bossHpPercentLeft}%</span> здоровья</>}
+                {stageId.startsWith('mausoleum_')
+                  ? `Урна разбита! Осталось призраков: ${result.bossHpPercentLeft}%`
+                  : stageId.startsWith('run_gun')
+                    ? `Пройдено ${100 - result.bossHpPercentLeft}% дистанции`
+                    : <>У босса осталось <span className="font-mono-num font-extrabold">{result.bossHpPercentLeft}%</span> здоровья</>}
               </div>
             )}
 

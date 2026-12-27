@@ -14,14 +14,23 @@ import {
   X,
 } from 'lucide-react';
 import { arcadeAudio } from '../game/audio';
-import { ACHIEVEMENTS, CHARMS, WEAPONS } from '../game/catalog';
+import { ACHIEVEMENTS, CHARMS, SUPER_ARTS, WEAPONS } from '../game/catalog';
 import { gamepadReader } from '../game/gamepad';
 import {
   exportSaveCode,
   getAchievementProgress,
   importSaveCode,
 } from '../game/storage';
-import { CharmId, GameSettings, GraphicsQuality, PlayerInventory, SaveData, TouchMode, WeaponId } from '../game/types';
+import {
+  CharmId,
+  GameSettings,
+  GraphicsQuality,
+  PlayerInventory,
+  SaveData,
+  SuperArtId,
+  TouchMode,
+  WeaponId,
+} from '../game/types';
 import { CupheadAvatar, MugmanAvatar } from './CharacterArt';
 
 interface SettingsModalProps {
@@ -511,6 +520,7 @@ interface EquipModalProps {
   coopActive?: boolean;
   onEquipWeapon: (id: WeaponId, slot: 'primary' | 'secondary') => void;
   onToggleCharm: (id: CharmId) => void;
+  onSelectSuper?: (id: SuperArtId) => void;
   onEquipWeaponP2?: (id: WeaponId, slot: 'primary' | 'secondary') => void;
   onToggleCharmP2?: (id: CharmId) => void;
   onClose: () => void;
@@ -720,6 +730,7 @@ export const EquipModal: React.FC<EquipModalProps> = ({
   coopActive = false,
   onEquipWeapon,
   onToggleCharm,
+  onSelectSuper,
   onEquipWeaponP2,
   onToggleCharmP2,
   onClose,
@@ -920,6 +931,53 @@ export const EquipModal: React.FC<EquipModalProps> = ({
             </div>
           )}
         </div>
+
+        {/* Super Arts unlocked from Mausoleums I-III */}
+        {onSelectSuper && (
+          <div className="border-t-[3px] border-[#0e1117] bg-white px-4 py-3">
+            <div className="mb-2 flex items-center justify-between text-xs font-extrabold text-[#0e1117]">
+              <span className="flex items-center gap-1.5">
+                <Sparkles className="h-4 w-4 text-cyan-600" />
+                Супер-приём (Ульта на 5 карт EX)
+              </span>
+              <span className="text-[11px] font-semibold text-slate-500">
+                Открываются в Мавзолеях
+              </span>
+            </div>
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+              {SUPER_ARTS.map((sa) => {
+                const unlocked = Boolean(save.unlockedSupers?.includes(sa.id));
+                const active = save.equippedSuper === sa.id;
+                return (
+                  <button
+                    key={sa.id}
+                    type="button"
+                    disabled={!unlocked}
+                    onClick={() => onSelectSuper(sa.id)}
+                    className={`ink-btn flex flex-col items-start rounded-xl px-3 py-2 text-left text-xs ${
+                      !unlocked
+                        ? 'bg-slate-200 text-slate-500 opacity-70'
+                        : active
+                          ? 'bg-cyan-500 text-white'
+                          : 'bg-slate-50 text-[#0e1117]'
+                    }`}
+                  >
+                    <span className="font-black">
+                      {unlocked ? sa.name : `🔒 ${sa.name}`}
+                    </span>
+                    <span
+                      className={`text-[10px] font-semibold ${
+                        active ? 'text-cyan-50' : 'text-slate-500'
+                      }`}
+                    >
+                      {unlocked ? sa.shortTag : `Мавзолей ${sa.mausoleumNum}`}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );

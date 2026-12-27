@@ -1,5 +1,5 @@
-import { ACHIEVEMENTS, BOSS_IDS, ISLAND1_BOSS_IDS, isIsland2Unlocked } from './catalog';
-import { BossId, BossRecord, Grade, PlayerInventory, RunGunRecord, SaveData, SaveSlotId, WeaponId } from './types';
+import { ACHIEVEMENTS, BOSS_IDS, ISLAND1_BOSS_IDS, isIsland2Unlocked, isIsland3Unlocked } from './catalog';
+import { BossId, BossRecord, Grade, PlayerInventory, RunGunRecord, SaveData, SaveSlotId, SuperArtId, WeaponId } from './types';
 
 const LEGACY_STORAGE_KEY = 'cuphead_remake_save_v1';
 const SLOT_KEYS: Record<SaveSlotId, string> = {
@@ -59,9 +59,21 @@ export function createDefaultSave(): SaveData {
       cyber_queen: EMPTY_RECORD(),
       metal_dragon: EMPTY_RECORD(),
       veggie_gang: EMPTY_RECORD(),
+      ghost_conductor: EMPTY_RECORD(),
+      clockwork_reaper: EMPTY_RECORD(),
+      candy_baron: EMPTY_RECORD(),
+      ember_pharaoh: EMPTY_RECORD(),
+      the_devil: EMPTY_RECORD(),
     },
     runGun: EMPTY_RUN_GUN(),
     runGun2: EMPTY_RUN_GUN(),
+    runGun3: EMPTY_RUN_GUN(),
+    runGun4: EMPTY_RUN_GUN(),
+    mausoleums: { 1: false, 2: false, 3: false },
+    unlockedSupers: [],
+    equippedSuper: null,
+    introSeen: false,
+    devilDefeated: false,
     achievements: [],
     stats: {
       totalParries: 0,
@@ -183,6 +195,44 @@ function normalizeSave(raw: Partial<SaveData> | null | undefined): SaveData {
       bestTime: typeof raw.runGun2?.bestTime === 'number' ? raw.runGun2.bestTime : null,
       coinsCollected: Math.max(0, Math.floor(raw.runGun2?.coinsCollected ?? 0)),
     },
+    runGun3: {
+      cleared: Boolean(raw.runGun3?.cleared),
+      pacifist: Boolean(raw.runGun3?.pacifist),
+      bestGrade: (raw.runGun3?.bestGrade as Grade | null) ?? null,
+      bestTime: typeof raw.runGun3?.bestTime === 'number' ? raw.runGun3.bestTime : null,
+      coinsCollected: Math.max(0, Math.floor(raw.runGun3?.coinsCollected ?? 0)),
+    },
+    runGun4: {
+      cleared: Boolean(raw.runGun4?.cleared),
+      pacifist: Boolean(raw.runGun4?.pacifist),
+      bestGrade: (raw.runGun4?.bestGrade as Grade | null) ?? null,
+      bestTime: typeof raw.runGun4?.bestTime === 'number' ? raw.runGun4.bestTime : null,
+      coinsCollected: Math.max(0, Math.floor(raw.runGun4?.coinsCollected ?? 0)),
+    },
+    mausoleums: {
+      1: Boolean(raw.mausoleums?.[1]),
+      2: Boolean(raw.mausoleums?.[2]),
+      3: Boolean(raw.mausoleums?.[3]),
+    },
+    unlockedSupers: Array.isArray(raw.unlockedSupers)
+      ? (Array.from(
+          new Set(
+            raw.unlockedSupers.filter(
+              (s): s is SuperArtId => s === 'super_beam' || s === 'super_shield' || s === 'super_giant'
+            )
+          )
+        ) as SuperArtId[])
+      : [],
+    equippedSuper:
+      raw.equippedSuper &&
+      Array.isArray(raw.unlockedSupers) &&
+      raw.unlockedSupers.includes(raw.equippedSuper)
+        ? raw.equippedSuper
+        : Array.isArray(raw.unlockedSupers) && raw.unlockedSupers.length > 0
+          ? raw.unlockedSupers[0]
+          : null,
+    introSeen: Boolean(raw.introSeen),
+    devilDefeated: Boolean(raw.devilDefeated || bosses.the_devil?.simple || bosses.the_devil?.regular || bosses.the_devil?.expert),
     achievements: Array.isArray(raw.achievements) ? Array.from(new Set(raw.achievements)) : [],
     stats: {
       totalParries: Math.max(0, Math.floor(raw.stats?.totalParries ?? 0)),
@@ -213,7 +263,12 @@ function normalizeSave(raw: Partial<SaveData> | null | undefined): SaveData {
       autoFire: raw.settings?.autoFire ?? base.settings.autoFire,
       aiCompanionEnabled: Boolean(raw.settings?.aiCompanionEnabled),
     },
-    currentIsland: raw.currentIsland === 2 && isIsland2Unlocked({ ...base, bosses }) ? 2 : 1,
+    currentIsland:
+      raw.currentIsland === 3 && isIsland3Unlocked({ ...base, bosses })
+        ? 3
+        : raw.currentIsland === 2 && isIsland2Unlocked({ ...base, bosses })
+          ? 2
+          : 1,
     playerMapPos: {
       x:
         typeof raw.playerMapPos?.x === 'number'
@@ -320,7 +375,8 @@ export function importSaveCode(code: string): SaveData | null {
 
 export function hasAnySaveProgress(data: SaveData): boolean {
   if (data.stats.tutorialCompleted || data.stats.cornNpcClaimed) return true;
-  if (data.runGun?.cleared || data.runGun2?.cleared) return true;
+  if (data.runGun?.cleared || data.runGun2?.cleared || data.runGun3?.cleared || data.runGun4?.cleared) return true;
+  if (data.mausoleums?.[1] || data.mausoleums?.[2] || data.mausoleums?.[3]) return true;
   if (data.stats.totalWins > 0) return true;
   if (data.ownedWeapons.length > 1) return true;
   if (data.ownedCharms.length > 0) return true;
@@ -381,6 +437,18 @@ export function getAchievementProgress(data: SaveData, achId: string): { current
       break;
     case 'shop_spend':
       current = data.stats.coinsSpent;
+      break;
+    case 'mausoleum_any':
+      current = data.mausoleums?.[1] || data.mausoleums?.[2] || data.mausoleums?.[3] ? 1 : 0;
+      break;
+    case 'devil_defeated':
+      current =
+        data.devilDefeated ||
+        data.bosses.the_devil?.simple ||
+        data.bosses.the_devil?.regular ||
+        data.bosses.the_devil?.expert
+          ? 1
+          : 0;
       break;
   }
 

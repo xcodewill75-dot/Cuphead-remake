@@ -151,6 +151,8 @@ export class RunGunEngine {
 
   private isTutorial: boolean;
   private isCanyon: boolean;
+  private isToxic: boolean;
+  private isFoundry: boolean;
   private worldW: number;
   private finishX: number;
 
@@ -248,6 +250,8 @@ export class RunGunEngine {
 
     this.isTutorial = opts.stageId === 'tutorial';
     this.isCanyon = opts.stageId === 'run_gun_2';
+    this.isToxic = opts.stageId === 'run_gun_3';
+    this.isFoundry = opts.stageId === 'run_gun_4';
     this.worldW = this.isTutorial ? 4760 : 6800;
     this.finishX = this.isTutorial ? 4460 : 6480;
 
@@ -258,7 +262,7 @@ export class RunGunEngine {
 
     if (this.isTutorial) {
       this.buildTutorialLevel();
-    } else if (this.isCanyon) {
+    } else if (this.isCanyon || this.isFoundry) {
       this.buildRunGun2Level();
     } else {
       this.buildRunGun1Level();
@@ -1198,13 +1202,13 @@ export class RunGunEngine {
       } else if (e.kind === 'flower' && Math.abs(e.x - this.px) < 620) {
         e.shootCd -= dt;
         if (e.shootCd <= 0) {
-          e.shootCd = this.isCanyon ? 2.15 : 2.6;
+          e.shootCd = this.isFoundry ? 1.85 : this.isToxic ? 2.0 : this.isCanyon ? 2.15 : 2.6;
           const isPink = Math.random() < 0.35;
           const dir = this.px >= e.x ? 1 : -1;
           this.hazards.push({
             x: e.x + dir * 20,
             y: e.y - 20,
-            vx: dir * (this.isCanyon ? 295 : 265),
+            vx: dir * (this.isFoundry ? 330 : this.isToxic ? 310 : this.isCanyon ? 295 : 265),
             vy: -90,
             radius: 13,
             parryable: isPink,
@@ -1565,7 +1569,15 @@ export class RunGunEngine {
       exCharge: this.exCharge,
       activeWeapon: this.activeWeapon,
       secondaryWeapon: this.secondaryWeapon,
-      bossName: this.isTutorial ? 'Тренировка Капхеда' : this.isCanyon ? 'Скалистый каньон' : 'Лесной забег',
+      bossName: this.isTutorial
+        ? 'Тренировка Капхеда'
+        : this.isFoundry
+          ? 'Угольный завод'
+          : this.isToxic
+            ? 'Токсичный порт'
+            : this.isCanyon
+              ? 'Скалистый каньон'
+              : 'Лесной забег',
       bossHp: 1,
       bossMaxHp: 1,
       bossPhase: 1,
@@ -1610,6 +1622,14 @@ export class RunGunEngine {
       bgGrad.addColorStop(0, '#fef3c7');
       bgGrad.addColorStop(0.75, '#fde68a');
       bgGrad.addColorStop(1, '#78350f');
+    } else if (this.isFoundry) {
+      bgGrad.addColorStop(0, '#450a0a');
+      bgGrad.addColorStop(0.65, '#991b1b');
+      bgGrad.addColorStop(1, '#1c1917');
+    } else if (this.isToxic) {
+      bgGrad.addColorStop(0, '#0f172a');
+      bgGrad.addColorStop(0.6, '#115e59');
+      bgGrad.addColorStop(1, '#064e3b');
     } else if (this.isCanyon) {
       bgGrad.addColorStop(0, '#c2410c');
       bgGrad.addColorStop(0.65, '#fb923c');
@@ -1624,9 +1644,25 @@ export class RunGunEngine {
 
     const floorPx = oy + GROUND_Y * scale;
     if (floorPx < ch) {
-      ctx.fillStyle = this.isTutorial ? '#78350f' : this.isCanyon ? '#7c2d12' : '#15803d';
+      ctx.fillStyle = this.isTutorial
+        ? '#78350f'
+        : this.isFoundry
+          ? '#292524'
+          : this.isToxic
+            ? '#065f46'
+            : this.isCanyon
+              ? '#7c2d12'
+              : '#15803d';
       ctx.fillRect(0, floorPx, cw, ch - floorPx);
-      ctx.fillStyle = this.isTutorial ? '#b45309' : this.isCanyon ? '#ea580c' : '#4ade80';
+      ctx.fillStyle = this.isTutorial
+        ? '#b45309'
+        : this.isFoundry
+          ? '#f97316'
+          : this.isToxic
+            ? '#10b981'
+            : this.isCanyon
+              ? '#ea580c'
+              : '#4ade80';
       ctx.fillRect(0, floorPx, cw, Math.max(4, 12 * scale));
     }
 
@@ -1990,9 +2026,9 @@ export class RunGunEngine {
     }
 
     // Ground strip with soil stones & highlight edge
-    ctx.fillStyle = this.isCanyon ? '#7c2d12' : '#15803d';
+    ctx.fillStyle = this.isFoundry ? '#292524' : this.isToxic ? '#065f46' : this.isCanyon ? '#7c2d12' : '#15803d';
     ctx.fillRect(-100, GROUND_Y, VIEW_W + 200, 160);
-    ctx.fillStyle = this.isCanyon ? '#ea580c' : '#4ade80';
+    ctx.fillStyle = this.isFoundry ? '#f97316' : this.isToxic ? '#10b981' : this.isCanyon ? '#ea580c' : '#4ade80';
     ctx.fillRect(-100, GROUND_Y - 4, VIEW_W + 200, 22);
     ctx.fillStyle = 'rgba(255,255,255,0.25)';
     ctx.fillRect(-100, GROUND_Y, VIEW_W + 200, 5);

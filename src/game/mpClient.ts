@@ -213,7 +213,7 @@ class MultiplayerClient {
   public async createRoom(
     name: string,
     inventory: PlayerInventory,
-    island: 1 | 2,
+    island: 1 | 2 | 3,
     mapPos: { x: number; y: number }
   ): Promise<boolean> {
     const ok = await this.connect();
@@ -259,7 +259,7 @@ class MultiplayerClient {
     this.send({ type: 'map:move', pos });
   }
 
-  public sendIsland(island: 1 | 2, pos: { x: number; y: number }): void {
+  public sendIsland(island: 1 | 2 | 3, pos: { x: number; y: number }): void {
     if (this.role !== 'host') return;
     this.send({ type: 'map:island', island, pos });
   }

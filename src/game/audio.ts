@@ -16,8 +16,18 @@ type MusicTrack =
   | 'cyber_queen'
   | 'metal_dragon'
   | 'veggie_gang'
+  | 'ghost_conductor'
+  | 'clockwork_reaper'
+  | 'candy_baron'
+  | 'ember_pharaoh'
+  | 'the_devil'
+  | 'mausoleum_1'
+  | 'mausoleum_2'
+  | 'mausoleum_3'
   | 'run_gun'
   | 'run_gun_2'
+  | 'run_gun_3'
+  | 'run_gun_4'
   | 'tutorial';
 
 const audioPath = (p: string) => `${import.meta.env.BASE_URL}${p.replace(/^\//, '')}`;
@@ -29,6 +39,11 @@ const TRACK_URLS: Record<Exclude<MusicTrack, 'none'>, string> = {
   tutorial: audioPath('assets/aistudio/06_-inkwell-isle-one_a68f30f5.mp3'),
   run_gun: audioPath('assets/aistudio/06_-inkwell-isle-one_a68f30f5.mp3'),
   run_gun_2: audioPath('assets/aistudio/06_-inkwell-isle-one_a68f30f5.mp3'),
+  run_gun_3: audioPath('assets/aistudio/06_-inkwell-isle-one_a68f30f5.mp3'),
+  run_gun_4: audioPath('assets/aistudio/06_-inkwell-isle-one_a68f30f5.mp3'),
+  mausoleum_1: audioPath('assets/aistudio/01_-dont-deal-with-the-devil_786a2539.mp3'),
+  mausoleum_2: audioPath('assets/aistudio/01_-dont-deal-with-the-devil_786a2539.mp3'),
+  mausoleum_3: audioPath('assets/aistudio/01_-dont-deal-with-the-devil_786a2539.mp3'),
   volt_diva: audioPath('assets/aistudio/07_-botanic-panic_6e53565f.mp3'),
   chrono_titan: audioPath('assets/aistudio/07_-botanic-panic_6e53565f.mp3'),
   nitro_kraken: audioPath('assets/aistudio/07_-botanic-panic_6e53565f.mp3'),
@@ -40,6 +55,11 @@ const TRACK_URLS: Record<Exclude<MusicTrack, 'none'>, string> = {
   cyber_queen: audioPath('assets/aistudio/07_-botanic-panic_6e53565f.mp3'),
   metal_dragon: audioPath('assets/aistudio/07_-botanic-panic_6e53565f.mp3'),
   veggie_gang: audioPath('assets/aistudio/07_-botanic-panic_6e53565f.mp3'),
+  ghost_conductor: audioPath('assets/aistudio/07_-botanic-panic_6e53565f.mp3'),
+  clockwork_reaper: audioPath('assets/aistudio/07_-botanic-panic_6e53565f.mp3'),
+  candy_baron: audioPath('assets/aistudio/07_-botanic-panic_6e53565f.mp3'),
+  ember_pharaoh: audioPath('assets/aistudio/07_-botanic-panic_6e53565f.mp3'),
+  the_devil: audioPath('assets/aistudio/01_-dont-deal-with-the-devil_786a2539.mp3'),
 };
 
 const KNOCKOUT_URL = audioPath('assets/aistudio/cuphead-a-knockout-sound_47eb20ae.mp3');
@@ -546,6 +566,81 @@ class ArcadeAudio {
     if (!this.allowBossSfx('summon', 180)) return;
     this.playTone(320, 620, 0.12, 'triangle', 0.34);
     window.setTimeout(() => this.playTone(520, 860, 0.14, 'sine', 0.3), 65);
+  }
+
+  public superBeam(): void {
+    // Powerful Super Art I energy beam sound: rising charge + massive roar + sparkle tail
+    this.playTone(180, 920, 0.24, 'sawtooth', 0.6);
+    window.setTimeout(() => {
+      this.playTone(110, 62, 0.62, 'sawtooth', 0.72);
+      this.playTone(440, 220, 0.56, 'square', 0.45);
+      this.playTone(880, 1320, 0.42, 'triangle', 0.38);
+    }, 120);
+    window.setTimeout(() => {
+      this.playTone(1320, 660, 0.32, 'sine', 0.32);
+    }, 440);
+  }
+
+  public superShield(): void {
+    const notes = [440, 554.4, 659.3, 880, 1108.7];
+    notes.forEach((n, i) => {
+      window.setTimeout(() => this.playTone(n, n * 1.03, 0.26, 'sine', 0.42), i * 55);
+    });
+  }
+
+  public mausoleumGhost(): void {
+    if (!this.allowBossSfx('ghost', 220)) return;
+    this.playTone(620, 390, 0.28, 'sine', 0.25);
+    window.setTimeout(() => this.playTone(520, 320, 0.22, 'triangle', 0.18), 90);
+  }
+
+  public mausoleumWin(): void {
+    const notes = [392, 493.9, 587.3, 784, 987.8, 1174.7];
+    notes.forEach((n, i) => {
+      window.setTimeout(() => this.playTone(n, n * 1.01, 0.3, 'triangle', 0.5), i * 95);
+    });
+  }
+
+  public devilLaugh(): void {
+    const laugh = [290, 230, 270, 210, 250, 170];
+    laugh.forEach((n, i) => {
+      window.setTimeout(() => this.playTone(n, n * 0.72, 0.12, 'sawtooth', 0.44), i * 105);
+    });
+  }
+
+  public devilSnake(): void {
+    if (!this.allowBossSfx('devil_snake', 220)) return;
+    this.playTone(180, 95, 0.34, 'sawtooth', 0.45);
+    window.setTimeout(() => this.playTone(1100, 620, 0.16, 'triangle', 0.24), 90);
+  }
+
+  public devilSpider(): void {
+    if (!this.allowBossSfx('devil_spider', 180)) return;
+    this.playTone(380, 120, 0.18, 'square', 0.38);
+    window.setTimeout(() => this.playTone(160, 55, 0.22, 'sawtooth', 0.48), 110);
+  }
+
+  public devilCandy(): void {
+    if (!this.allowBossSfx('devil_candy', 220)) return;
+    this.playTone(520, 760, 0.1, 'square', 0.26);
+    window.setTimeout(() => this.playTone(680, 960, 0.11, 'triangle', 0.24), 70);
+  }
+
+  public knightStampede(): void {
+    // Rhythmic galloping hooves + heroic brass fanfare!
+    for (let i = 0; i < 8; i++) {
+      window.setTimeout(() => {
+        this.playTone(130 + (i % 2) * 35, 58, 0.08, 'triangle', 0.55);
+      }, i * 115);
+    }
+    const brass = [392, 523.3, 659.3, 784];
+    brass.forEach((n, i) => {
+      window.setTimeout(() => this.playTone(n, n * 1.02, 0.36, 'sawtooth', 0.34), 240 + i * 140);
+    });
+  }
+
+  public storybookPage(): void {
+    this.playTone(340, 560, 0.09, 'triangle', 0.2);
   }
 }
 

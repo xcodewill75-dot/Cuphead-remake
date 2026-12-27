@@ -50,7 +50,7 @@ interface Room {
   createdAt: number;
   updatedAt: number;
   phase: NetPhase;
-  island: 1 | 2;
+  island: 1 | 2 | 3;
   stageId: StageId | null;
   difficulty: Difficulty;
   battleNonce: number;
@@ -791,7 +791,7 @@ async function startServer() {
         }
         const code = generateRoomCode();
         const token = generateToken();
-        const island: 1 | 2 = msg.island === 2 ? 2 : 1;
+        const island: 1 | 2 | 3 = msg.island === 3 ? 3 : msg.island === 2 ? 2 : 1;
         const mapPos: NetMapPos = {
           x: typeof msg.mapPos?.x === 'number' ? msg.mapPos.x : 0.22,
           y: typeof msg.mapPos?.y === 'number' ? msg.mapPos.y : 0.52,
@@ -943,7 +943,7 @@ async function startServer() {
             x: Math.max(0.02, Math.min(0.98, Number(msg.pos.x) || 0.22)),
             y: Math.max(0.05, Math.min(0.95, Number(msg.pos.y) || 0.52)),
             facing: msg.pos.facing < 0 ? -1 : 1,
-            island: msg.pos.island === 2 ? 2 : 1,
+            island: msg.pos.island === 3 ? 3 : msg.pos.island === 2 ? 2 : 1,
           };
           sender.mapPos = pos;
           broadcast(room, { type: 'map:move', role: meta.role, pos }, meta.role);
@@ -951,7 +951,7 @@ async function startServer() {
         }
         case 'map:island': {
           if (meta.role !== 'host') return;
-          room.island = msg.island === 2 ? 2 : 1;
+          room.island = msg.island === 3 ? 3 : msg.island === 2 ? 2 : 1;
           if (msg.pos) {
             room.host.mapPos = {
               x: Number(msg.pos.x) || 0.2,

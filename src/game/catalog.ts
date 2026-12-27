@@ -5,6 +5,7 @@ import {
   CharmDef,
   Difficulty,
   SaveData,
+  SuperArtDef,
   WeaponDef,
 } from './types';
 
@@ -42,6 +43,22 @@ const PORTRAIT_VEGGIE_GANG = svgUri(
   `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 240"><defs><linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#38bdf8"/><stop offset="0.65" stop-color="#86efac"/><stop offset="1" stop-color="#78350f"/></linearGradient></defs><rect width="240" height="240" fill="url(#bg)"/><ellipse cx="120" cy="200" rx="110" ry="34" fill="#92400e" stroke="#0e1117" stroke-width="8"/><path d="M168 92 C164 44 210 44 204 140 L186 206 L160 200 Z" fill="#f97316" stroke="#0e1117" stroke-width="8"/><circle cx="72" cy="148" r="46" fill="#fef3c7" stroke="#0e1117" stroke-width="8"/><circle cx="72" cy="152" r="11" fill="#a855f7" stroke="#0e1117" stroke-width="5"/><ellipse cx="122" cy="128" rx="46" ry="62" fill="#d97706" stroke="#0e1117" stroke-width="9"/><path d="M98 110 L118 122 L98 126 Z" fill="#0e1117"/><path d="M148 110 L128 122 L148 126 Z" fill="#0e1117"/><ellipse cx="104" cy="126" rx="10" ry="12" fill="#fff" stroke="#0e1117" stroke-width="4"/><ellipse cx="140" cy="126" rx="10" ry="12" fill="#fff" stroke="#0e1117" stroke-width="4"/><circle cx="106" cy="127" r="4" fill="#0e1117"/><circle cx="138" cy="127" r="4" fill="#0e1117"/><rect x="102" y="150" width="40" height="16" rx="6" fill="#fff" stroke="#0e1117" stroke-width="5"/></svg>`
 );
 
+const PORTRAIT_GHOST_CONDUCTOR = svgUri(
+  `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 240"><defs><linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#0f172a"/><stop offset="1" stop-color="#06b6d4"/></linearGradient></defs><rect width="240" height="240" fill="url(#bg)"/><path d="M52 178 Q52 68 120 68 Q188 68 188 178 Q166 158 148 180 Q120 156 96 180 Q74 158 52 178 Z" fill="#cffafe" stroke="#0e1117" stroke-width="10" stroke-linejoin="round"/><rect x="74" y="48" width="92" height="32" rx="8" fill="#1e3a8a" stroke="#0e1117" stroke-width="8"/><rect x="64" y="76" width="112" height="14" rx="7" fill="#facc15" stroke="#0e1117" stroke-width="6"/><circle cx="96" cy="124" r="14" fill="#0e1117"/><circle cx="144" cy="124" r="14" fill="#0e1117"/><circle cx="96" cy="122" r="5" fill="#22d3ee"/><circle cx="144" cy="122" r="5" fill="#22d3ee"/><path d="M98 152 Q120 166 142 152" fill="none" stroke="#0e1117" stroke-width="7" stroke-linecap="round"/></svg>`
+);
+
+const PORTRAIT_CLOCKWORK_REAPER = svgUri(
+  `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 240"><defs><linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1e1b4b"/><stop offset="1" stop-color="#ca8a04"/></linearGradient></defs><rect width="240" height="240" fill="url(#bg)"/><circle cx="120" cy="122" r="76" fill="#fef3c7" stroke="#0e1117" stroke-width="10"/><circle cx="120" cy="122" r="60" fill="none" stroke="#d97706" stroke-width="6" stroke-dasharray="10 12"/><line x1="120" y1="122" x2="120" y2="68" stroke="#0e1117" stroke-width="10" stroke-linecap="round"/><line x1="120" y1="122" x2="162" y2="136" stroke="#dc2626" stroke-width="9" stroke-linecap="round"/><circle cx="96" cy="112" r="11" fill="#0e1117"/><circle cx="144" cy="112" r="11" fill="#0e1117"/><circle cx="120" cy="122" r="10" fill="#facc15" stroke="#0e1117" stroke-width="5"/></svg>`
+);
+
+const PORTRAIT_CANDY_BARON = svgUri(
+  `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 240"><defs><linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#be185d"/><stop offset="1" stop-color="#fbcfe8"/></linearGradient></defs><rect width="240" height="240" fill="url(#bg)"/><polygon points="30,118 68,84 68,156" fill="#f43f5e" stroke="#0e1117" stroke-width="8" stroke-linejoin="round"/><polygon points="210,118 172,84 172,156" fill="#f43f5e" stroke="#0e1117" stroke-width="8" stroke-linejoin="round"/><rect x="64" y="64" width="112" height="112" rx="44" fill="#fef08a" stroke="#0e1117" stroke-width="10"/><path d="M88 66 L152 174" stroke="#ec4899" stroke-width="14" stroke-linecap="round" opacity="0.55"/><circle cx="98" cy="116" r="13" fill="#0e1117"/><circle cx="142" cy="116" r="13" fill="#0e1117"/><circle cx="101" cy="112" r="4" fill="#fff"/><circle cx="145" cy="112" r="4" fill="#fff"/><path d="M90 144 Q120 168 150 144" fill="none" stroke="#0e1117" stroke-width="8" stroke-linecap="round"/></svg>`
+);
+
+const PORTRAIT_EMBER_PHARAOH = svgUri(
+  `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 240"><defs><linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#450a0a"/><stop offset="1" stop-color="#f59e0b"/></linearGradient></defs><rect width="240" height="240" fill="url(#bg)"/><polygon points="44,184 66,58 174,58 196,184" fill="#1e293b" stroke="#0e1117" stroke-width="10" stroke-linejoin="round"/><rect x="74" y="80" width="92" height="86" rx="22" fill="#facc15" stroke="#0e1117" stroke-width="9"/><path d="M62 110 L178 110" stroke="#dc2626" stroke-width="10"/><path d="M62 146 L178 146" stroke="#dc2626" stroke-width="10"/><polygon points="88,118 112,126 92,136" fill="#0e1117"/><polygon points="152,118 128,126 148,136" fill="#0e1117"/><rect x="110" y="166" width="20" height="34" rx="6" fill="#f59e0b" stroke="#0e1117" stroke-width="6"/></svg>`
+);
+
 export const ASSETS = {
   titleBg: assetPath('src/assets/images/hero_title_bg_1798240560748.jpg'),
   shopKeeper: assetPath('src/assets/images/shop_keeper_portrait_1798240562536.jpg'),
@@ -50,7 +67,43 @@ export const ASSETS = {
   krakenPortrait: assetPath('src/assets/images/boss_kraken_portrait_1798240562176.jpg'),
   astraPortrait: assetPath('src/assets/images/boss_astra_portrait_1798240561980.jpg'),
   veggieBg: assetPath('assets/aistudio/IMG_1960_92dde12b.webp'),
+  storyYard: assetPath('src/assets/images/story_yard_play_1798374974098.jpg'),
+  storyCasino: assetPath('src/assets/images/story_devil_casino_1798374975761.jpg'),
+  storyDice: assetPath('src/assets/images/story_dice_lost_1798374974958.jpg'),
+  storyKick: assetPath('src/assets/images/story_kicked_out_1798374975480.jpg'),
+  devilPortrait: assetPath('src/assets/images/devil_boss_portrait_1798374976861.jpg'),
+  devilEnding: assetPath('src/assets/images/devil_ending_knights_1798374976063.jpg'),
 };
+
+export const SUPER_ARTS: SuperArtDef[] = [
+  {
+    id: 'super_beam',
+    name: 'Ульта I: Луч',
+    shortTag: '250 урона',
+    description: 'Гигантский луч энергии из кружки. Сносит ровно 250 урона и сметает снаряды!',
+    color: '#06b6d4',
+    accent: '#fef08a',
+    mausoleumNum: 1,
+  },
+  {
+    id: 'super_shield',
+    name: 'Ульта II: Золотой Щит',
+    shortTag: 'Неуязвимость',
+    description: 'На 4.5 секунды окружает героя золотым щитом и наносит волну урона.',
+    color: '#facc15',
+    accent: '#ffffff',
+    mausoleumNum: 2,
+  },
+  {
+    id: 'super_giant',
+    name: 'Ульта III: Гигант-Призрак',
+    shortTag: '350 урона',
+    description: 'Огромный призрачный вихрь проходит сквозь босса и наносит 350 урона!',
+    color: '#a855f7',
+    accent: '#f0abfc',
+    mausoleumNum: 3,
+  },
+];
 
 export const DIFFICULTY_META: Record<
   Difficulty,
@@ -403,6 +456,95 @@ export const BOSSES: BossDef[] = [
     rewardCoins: { simple: 0, regular: 0, expert: 2 },
     mapPos: { x: 0.30, y: 0.68 },
   },
+
+  // ── Island 3 ──────────────────────────────────────────
+  {
+    id: 'ghost_conductor',
+    island: 3,
+    name: 'Призрак-Машинист',
+    arenaName: 'Фантом-экспресс',
+    subtitle: 'Призрачные вагоны, свисток и розовые фонари',
+    portrait: PORTRAIT_GHOST_CONDUCTOR,
+    primaryColor: '#06b6d4',
+    secondaryColor: '#a5f3fc',
+    skyTop: '#020617',
+    skyBottom: '#0e7490',
+    floorColor: '#1e293b',
+    floorAccent: '#22d3ee',
+    baseHp: 7400,
+    rewardCoins: { simple: 0, regular: 0, expert: 2 },
+    mapPos: { x: 0.25, y: 0.38 },
+  },
+  {
+    id: 'clockwork_reaper',
+    island: 3,
+    name: 'Часовой Жнец',
+    arenaName: 'Башня времени',
+    subtitle: 'Маятники, стрелки-лезвия и волны часов',
+    portrait: PORTRAIT_CLOCKWORK_REAPER,
+    primaryColor: '#d97706',
+    secondaryColor: '#fef08a',
+    skyTop: '#1e1b4b',
+    skyBottom: '#b45309',
+    floorColor: '#1c1917',
+    floorAccent: '#facc15',
+    baseHp: 7800,
+    rewardCoins: { simple: 0, regular: 0, expert: 2 },
+    mapPos: { x: 0.44, y: 0.27 },
+  },
+  {
+    id: 'candy_baron',
+    island: 3,
+    name: 'Карамельный Барон',
+    arenaName: 'Сахарный замок',
+    subtitle: 'Леденцы-бумеранги, мармелад и сахарные снаряды',
+    portrait: PORTRAIT_CANDY_BARON,
+    primaryColor: '#ec4899',
+    secondaryColor: '#fef08a',
+    skyTop: '#831843',
+    skyBottom: '#f9a8d4',
+    floorColor: '#4c0519',
+    floorAccent: '#facc15',
+    baseHp: 8200,
+    rewardCoins: { simple: 0, regular: 0, expert: 2 },
+    mapPos: { x: 0.46, y: 0.69 },
+  },
+  {
+    id: 'ember_pharaoh',
+    island: 3,
+    name: 'Пепельный Фараон',
+    arenaName: 'Обсидиановый зал',
+    subtitle: 'Огненные столбы, жуки-искры и солнечный щит',
+    portrait: PORTRAIT_EMBER_PHARAOH,
+    primaryColor: '#f59e0b',
+    secondaryColor: '#dc2626',
+    skyTop: '#1c1917',
+    skyBottom: '#9a3412',
+    floorColor: '#0c0a09',
+    floorAccent: '#f97316',
+    baseHp: 8600,
+    rewardCoins: { simple: 0, regular: 0, expert: 2 },
+    mapPos: { x: 0.65, y: 0.37 },
+  },
+  {
+    id: 'the_devil',
+    island: 3,
+    isFinal: true,
+    isDevil: true,
+    name: 'Дьявол',
+    arenaName: 'Казино Преисподней',
+    subtitle: 'Главный финал · Змея, голова-паук и конфетки с ружьями',
+    portrait: ASSETS.devilPortrait,
+    primaryColor: '#dc2626',
+    secondaryColor: '#facc15',
+    skyTop: '#1a0202',
+    skyBottom: '#7f1d1d',
+    floorColor: '#111827',
+    floorAccent: '#ef4444',
+    baseHp: 9800,
+    rewardCoins: { simple: 0, regular: 0, expert: 2 },
+    mapPos: { x: 0.84, y: 0.52 },
+  },
 ];
 
 export const MAP_NODES = {
@@ -411,11 +553,18 @@ export const MAP_NODES = {
   shop: { x: 0.25, y: 0.24, label: 'Лавка Кролика' },
   runGun: { x: 0.22, y: 0.72, label: 'Run & Gun 1' },
   runGun2: { x: 0.52, y: 0.49, label: 'Run & Gun 2' },
+  runGun3: { x: 0.32, y: 0.58, label: 'Run & Gun 3' },
+  runGun4: { x: 0.64, y: 0.66, label: 'Run & Gun 4' },
+  mausoleum1: { x: 0.64, y: 0.22, label: 'Мавзолей I' },
+  mausoleum2: { x: 0.62, y: 0.72, label: 'Мавзолей II' },
+  mausoleum3: { x: 0.55, y: 0.47, label: 'Мавзолей III' },
 };
 
 export const MAP_SHIPS = {
   toIsland2: { x: 0.87, y: 0.68 },
   toIsland1: { x: 0.14, y: 0.60 },
+  toIsland3: { x: 0.87, y: 0.28 },
+  fromIsland3To2: { x: 0.13, y: 0.58 },
 };
 
 export const ACHIEVEMENTS: AchievementDef[] = [
@@ -515,6 +664,22 @@ export const ACHIEVEMENTS: AchievementDef[] = [
     target: 12,
     kind: 'shop_spend',
   },
+  {
+    id: 'mausoleum_master',
+    name: 'Спаситель урны',
+    description: 'Пройди Мавзолей и получи первую ульту!',
+    rewardCoins: 4,
+    target: 1,
+    kind: 'mausoleum_any',
+  },
+  {
+    id: 'devil_slayer',
+    name: 'Контракты возвращены!',
+    description: 'Одолей Дьявола и позови коней Чингисхана!',
+    rewardCoins: 15,
+    target: 1,
+    kind: 'devil_defeated',
+  },
 ];
 
 export function getWeapon(id: string): WeaponDef {
@@ -526,6 +691,11 @@ export function getCharm(id: string | null): CharmDef | null {
   return CHARMS.find((c) => c.id === id) ?? null;
 }
 
+export function getSuperArt(id: string | null | undefined): SuperArtDef | null {
+  if (!id) return null;
+  return SUPER_ARTS.find((s) => s.id === id) ?? null;
+}
+
 export function getBoss(id: BossId): BossDef {
   return BOSSES.find((b) => b.id === id) ?? BOSSES[0];
 }
@@ -533,10 +703,19 @@ export function getBoss(id: BossId): BossDef {
 export const BOSS_IDS: BossId[] = BOSSES.map((b) => b.id);
 export const ISLAND1_BOSS_IDS: BossId[] = BOSSES.filter((b) => b.island === 1 && !b.isPlane).map((b) => b.id);
 export const ISLAND2_BOSS_IDS: BossId[] = BOSSES.filter((b) => b.island === 2).map((b) => b.id);
+export const ISLAND3_REGULAR_BOSS_IDS: BossId[] = BOSSES.filter((b) => b.island === 3 && !b.isDevil).map((b) => b.id);
 
 export function isBossClearedAny(save: SaveData, id: BossId): boolean {
   const r = save.bosses[id];
   return Boolean(r && (r.simple || r.regular || r.expert));
+}
+
+export function isIsland3Unlocked(save: SaveData): boolean {
+  return isBossClearedAny(save, 'metal_dragon');
+}
+
+export function isDevilUnlocked(save: SaveData): boolean {
+  return ISLAND3_REGULAR_BOSS_IDS.every((id) => isBossClearedAny(save, id));
 }
 
 export function getNodeUnlockInfo(
@@ -549,6 +728,7 @@ export function getNodeUnlockInfo(
     case 'corn_npc':
     case 'shop':
     case 'run_gun':
+    case 'mausoleum_1':
     case 'volt_diva':
       return { unlocked: true };
     // Island 1 sequential progression
@@ -569,6 +749,7 @@ export function getNodeUnlockInfo(
     // Island 2 sequential progression
     case 'neon_clown':
     case 'veggie_gang':
+    case 'mausoleum_2':
       return { unlocked: true };
     case 'magma_golem':
     case 'vortex_bird':
@@ -583,6 +764,25 @@ export function getNodeUnlockInfo(
       return isBossClearedAny(save, 'cyber_queen')
         ? { unlocked: true }
         : { unlocked: false, reason: 'Победи Кибер-Королеву, чтобы войти в Башню!' };
+    // Island 3 progression
+    case 'ghost_conductor':
+    case 'candy_baron':
+    case 'run_gun_3':
+    case 'mausoleum_3':
+      return { unlocked: true };
+    case 'clockwork_reaper':
+    case 'run_gun_4':
+      return isBossClearedAny(save, 'ghost_conductor') || isBossClearedAny(save, 'candy_baron')
+        ? { unlocked: true }
+        : { unlocked: false, reason: 'Победи Призрака-Машиниста или Карамельного Барона!' };
+    case 'ember_pharaoh':
+      return isBossClearedAny(save, 'clockwork_reaper') && isBossClearedAny(save, 'candy_baron')
+        ? { unlocked: true }
+        : { unlocked: false, reason: 'Победи Часового Жнеца и Карамельного Барона!' };
+    case 'the_devil':
+      return isDevilUnlocked(save)
+        ? { unlocked: true }
+        : { unlocked: false, reason: 'Победи всех 4 боссов 3 острова, чтобы открыть Казино Дьявола!' };
     default:
       return { unlocked: true };
   }
@@ -596,15 +796,12 @@ export function isIsland2Unlocked(save: SaveData): boolean {
 }
 
 /**
- * Completion percentage matching user's exact specification:
- * - Clearing all bosses on Island 1 on Regular = 50%
- * - Clearing all bosses on Island 1 on Expert  = 100%
- * - Clearing entire game (both islands) on Regular = 100%
- * - Clearing entire game (both islands) on Expert  = 200%
+ * Completion percentage across all 3 islands (up to 300% on Expert).
  */
 export function computeCompletionPercent(save: SaveData): number {
   const i1All = BOSSES.filter((b) => b.island === 1);
   const i2All = BOSSES.filter((b) => b.island === 2);
+  const i3All = BOSSES.filter((b) => b.island === 3);
 
   const calcIsland = (list: BossDef[]): number => {
     if (list.length === 0) return 0;
@@ -618,5 +815,5 @@ export function computeCompletionPercent(save: SaveData): number {
     return score;
   };
 
-  return Math.min(200, Math.round(calcIsland(i1All) + calcIsland(i2All)));
+  return Math.min(300, Math.round(calcIsland(i1All) + calcIsland(i2All) + calcIsland(i3All)));
 }
